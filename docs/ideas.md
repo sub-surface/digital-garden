@@ -2,16 +2,16 @@
 
 The creative docket: what's next, what's someday, and what we decided not to
 do. Technical work lives in [`../ROADMAP.md`](../ROADMAP.md); the reset record is [`garden-reset.md`](./garden-reset.md). Status
-as of 2026-11-08 (pruned with the owner the same evening).
+as of 2026-12-07 (pruned with the owner 2026-11-08).
 
 ## The session plan
 
 Roughly one session each, in a sensible order. About **ten sessions** to the
 end of this list, give or take the canvas.
 
-1. **Mobile, the whole site.** Work through [`mobile-audit.md`](./mobile-audit.md):
-   the sidenote "footnote header" marker, `100vh` → `dvh`, wide tables, the
-   dock and Settings as phone sheets (started), the phone chrome.
+1. ~~**Mobile, the whole site.**~~ Done 2026-11-08/09 (see Done); the
+   remainder of [`mobile-audit.md`](./mobile-audit.md) is engineering, in
+   ROADMAP §4.
 2. **philchat as a small social space.** Bring `chat.subsurfaces.net` back
    out of cold storage (git tag `cold-storage/chat-shell`) as a quiet feed
    for friends: profiles, notes and edits as events, pebbles (below). The
@@ -21,7 +21,9 @@ end of this list, give or take the canvas.
    it a home of its own at `music.subsurfaces.net` so pop-out doesn't depend
    on the garden (a small Worker serving the player + `music.json`; same R2
    bucket).
-4. **The Desk.** `content/desk.md` + a `desk` CLI in the jot/wavify idiom
+4. **The Desk.** Half done: daily notes are written in the browser at
+   `/write` (2026-11-11), and `jot` appends to today's draft. Remaining:
+   `content/desk.md` + a `desk` CLI in the jot/wavify idiom
    (`desk reading "…"`, `desk making "…"`, `desk haiku`), feeding the
    homepage's "On the desk" block (drafted by hand in `index.md` for now).
    An Obsidian plugin later, for the phone.
@@ -177,6 +179,9 @@ ready the material is.
   or belong in the arcade.)
 
 ## Done
+
+- The desk at `/write` (2026-11-11): daily notes written in the browser,
+  drafts in D1, committed to master in one commit; `jot` from the prompt.
 
 - Daily notes, in public (2026-11-10): `Daily/` publishes notes marked
   `public: true`; the homepage's "From the logbook" is a `<Query
