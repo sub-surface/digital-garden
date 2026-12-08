@@ -30,7 +30,12 @@ export function drawMurmuration(
 ) {
   const p = config.backgrounds.murmuration
   const count = Math.round(p?.count ?? MURM.count)
-  const maxSpeed = p?.maxSpeed ?? MURM.maxSpeed
+  // On a kick (state.pulse, when music plays and "Moves to the music" is on)
+  // the flock surges: a little push along each bird's heading and a higher
+  // ceiling, so the whole murmuration breathes out with the beat.
+  const pulse = state.pulse
+  const maxSpeed = (p?.maxSpeed ?? MURM.maxSpeed) * (1 + 0.45 * pulse)
+  const surge = 1 + 0.05 * pulse
   const cohere = p?.cohere ?? MURM.cohere
   const wind = p?.wind ?? MURM.wind
   const baseAlpha = p?.opacity ?? MURM.baseAlpha
@@ -142,6 +147,8 @@ export function drawMurmuration(
       b.vx += (mdx / d) * f * MURM.fleeForce
       b.vy += (mdy / d) * f * MURM.fleeForce
     }
+
+    if (pulse > 0.02) { b.vx *= surge; b.vy *= surge }
 
     // Clamp speed
     let sp = Math.sqrt(b.vx * b.vx + b.vy * b.vy)

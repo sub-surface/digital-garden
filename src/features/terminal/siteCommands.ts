@@ -8,12 +8,14 @@
  * and never sees these (`only`).
  */
 
-import { BG_MODES, BG_META, ROYGBIV_ACCENTS, useStore } from "@/store"
+import { BG_MODES, BG_META, ROYGBIV_ACCENTS, effectiveBgMode, isAmbientMode, useStore } from "@/store"
 import { HOTKEY_GROUPS, hotkeysForShell, type Shell } from "@/config/hotkeys"
+import { currentShell } from "@/hooks/useShell"
 import type { TerminalCommand, TerminalContext } from "./types"
 import { FLURRY, guessPlace, lightPhase, moonPhase, nextTurn, seasonOf, solarElevation, weatherWords, type Particle } from "@/features/ambience/sky"
 import { MODES } from "@/config/modes"
-import { MOODS, QUIPS, contextualQuip, pickFrom } from "@/features/glorp/glorp"
+import { MOODS, QUIPS, contextualQuip, listeningQuip, pickFrom } from "@/features/glorp/glorp"
+import { nowPlaying } from "@/lib/musicSignal"
 import { readTrail } from "./trail"
 import { apiErrorMessage, apiPost } from "@/lib/api"
 import { isIsoDate, localIso } from "@/lib/iso-day"
@@ -61,10 +63,7 @@ function noNote(ctx: TerminalContext) {
 }
 
 function shellOf(): Shell {
-  const host = typeof window === "undefined" ? "" : window.location.hostname
-  if (host.startsWith("wiki.")) return "wiki"
-  if (host.startsWith("chat.")) return "chat"
-  return "main"
+  return currentShell()
 }
 
 export const SITE_COMMANDS: TerminalCommand[] = [
@@ -170,8 +169,8 @@ export const SITE_COMMANDS: TerminalCommand[] = [
     aliases: ["background"],
     group: "site",
     only: ["dock", "page"],
-    help: { usage: "bg [mode|next|off]", description: "Change the background" },
-    complete: (_ctx, value) => prefix(["next", "off", "on", ...BG_MODES], value),
+    help: { usage: "bg [mode|next|off|beat]", description: "Change the background (beat: move to the music)" },
+    complete: (_ctx, value) => prefix(["next", "off", "on", "beat", ...BG_MODES], value),
     run: (ctx, args) => {
       const store = useStore.getState()
       const arg = args[0]?.toLowerCase()
@@ -180,20 +179,30 @@ export const SITE_COMMANDS: TerminalCommand[] = [
         ctx.print(`  ${BG_MODES.join(" · ")}`, "muted")
         return
       }
+      if (arg === "beat") {
+        const want = args[1]?.toLowerCase()
+        const on = want === "on" ? true : want === "off" ? false : !store.bgBeat
+        store.setBgBeat(on)
+        return ctx.print(on ? "the background moves to the music." : "the background keeps its own time.", "muted")
+      }
       if (arg === "next") {
         store.cycleBgMode()
       } else if (arg === "off") {
-        store.setBgStyle("off")
+        store.setBgEnabled(false)
         return ctx.print("background off. `bg on` brings it back.", "muted")
       } else if (arg === "on") {
-        store.setBgStyle("vectors")
-      } else if ((BG_MODES as readonly string[]).includes(arg)) {
-        store.setBgMode(arg as (typeof BG_MODES)[number])
+        store.setBgEnabled(true)
+      } else if (isAmbientMode(arg)) {
+        store.setBgMode(arg)
+        if (!store.bgEnabled) store.setBgEnabled(true)
       } else {
         return ctx.print(`bg: no mode '${arg}'`, "error")
       }
-      const mode = useStore.getState().bgMode
+      const after = useStore.getState()
+      const mode = after.bgMode
       ctx.print(`background: ${BG_META[mode]?.label ?? mode} — ${BG_META[mode]?.desc ?? ""}`, "success")
+      const drawn = effectiveBgMode(after)
+      if (drawn !== mode) ctx.print(`this page keeps its own (${BG_META[drawn]?.label ?? drawn}) while you're here.`, "muted")
     },
   },
   {
@@ -262,8 +271,9 @@ export const SITE_COMMANDS: TerminalCommand[] = [
     run: (ctx) => {
       if (shellOf() !== "main") return ctx.print("the turntable lives on subsurfaces.net.", "muted")
       const store = useStore.getState()
-      store.setIsMusicExpanded(!store.isMusicExpanded)
-      ctx.print(store.isMusicExpanded ? "player closed" : "player open", "muted")
+      const open = store.music === "player"
+      store.setMusic(open ? "bar" : "player")
+      ctx.print(open ? "player closed" : "player open", "muted")
     },
   },
   {
@@ -418,8 +428,15 @@ export const SITE_COMMANDS: TerminalCommand[] = [
     only: ["dock", "page"],
     help: { usage: "glorp", description: "Say hello to glorp (it may come over)" },
     run: (ctx) => {
-      const [antennae, face, body] = pickFrom(MOODS.happy)
+      const song = nowPlaying()
+      const frames: readonly (readonly string[])[] = song ? MOODS.dancing : MOODS.happy
+      const [antennae, face, body] = pickFrom(frames)
       ctx.printLines(["", `   ${antennae}`, `   ${face}`, `   ${body}`], "success")
+      if (song) {
+        ctx.print(`glorp: ${listeningQuip(song)}`, "accent")
+        useStore.getState().callGlorp()
+        return
+      }
       const { contentIndex, activeGraphSlug } = useStore.getState()
       const note = contentIndex?.[activeGraphSlug]
       const now = new Date()

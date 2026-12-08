@@ -9,12 +9,12 @@
 
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { NoteBody } from "@/components/ui/reader/NoteBody"
-import { useStore, BG_MODES, BG_META, type BgMode } from "@/store"
+import { useStore, BG_MODES, BG_META, type AmbientMode } from "@/store"
 import { SYSTEM_PAGES } from "@/config/system-pages"
 import { PROGRAMS } from "@/features/terminal/commands"
 import type { NoteMetadata } from "@/types/content"
 import { useMusic, useMusicClock } from "@/components/ui/music/MusicContext"
-import { EQ_BANDS, EQ_PRESETS, type EqGains } from "@/components/ui/music/musicEffects"
+import { EQ_BANDS, EQ_PRESETS, HIGHPASS_RANGE, LOWPASS_RANGE, freqFromSlider, sliderFromFreq, type EqGains } from "@/components/ui/music/musicEffects"
 import { useAuth } from "@/hooks/useAuth"
 import { ImageLightbox } from "@/components/ui/reader/ImageLightbox"
 import type { ChatRoom as ChatRoomType } from "@/types/chat"
@@ -1144,7 +1144,7 @@ function BackgroundTab() {
         <span>Wallpaper</span>
         <select
           value={bgMode}
-          onChange={(e) => setBgMode(e.target.value as BgMode)}
+          onChange={(e) => setBgMode(e.target.value as AmbientMode)}
           className={explorer.select}
           size={8}
         >
@@ -1953,12 +1953,12 @@ function MediaEqualizerPanel() {
       <div className={styles.mediaFilters}>
         <label>
           <span>HPF</span>
-          <input type="range" min={20} max={2_000} step={10} value={highpassHz} onChange={(event) => { setEqEnabled(true); setHighpassHz(Number(event.target.value)) }} />
-          <output>{highpassHz} Hz</output>
+          <input type="range" min={0} max={1} step={0.005} value={sliderFromFreq(highpassHz, HIGHPASS_RANGE)} onChange={(event) => setHighpassHz(freqFromSlider(Number(event.target.value), HIGHPASS_RANGE))} />
+          <output>{highpassHz <= HIGHPASS_RANGE[0] ? "OFF" : `${highpassHz} Hz`}</output>
         </label>
         <label>
           <span>LPF</span>
-          <input type="range" min={2_000} max={20_000} step={100} value={lowpassHz} onChange={(event) => { setEqEnabled(true); setLowpassHz(Number(event.target.value)) }} />
+          <input type="range" min={0} max={1} step={0.005} value={sliderFromFreq(lowpassHz, LOWPASS_RANGE)} onChange={(event) => setLowpassHz(freqFromSlider(Number(event.target.value), LOWPASS_RANGE))} />
           <output>{lowpassHz >= 20_000 ? "OPEN" : `${(lowpassHz / 1_000).toFixed(1)} kHz`}</output>
         </label>
       </div>

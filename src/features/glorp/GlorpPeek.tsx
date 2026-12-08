@@ -3,7 +3,8 @@ import { useStore } from "@/store"
 import { usePhoneViewport } from "@/hooks/usePhoneViewport"
 import { moonPhase, seasonOf } from "@/features/ambience/sky"
 import { GlorpFace } from "./GlorpFace"
-import { QUIPS, contextualQuip, pickFrom, type Mood } from "./glorp"
+import { QUIPS, contextualQuip, listeningQuip, pickFrom, type Mood } from "./glorp"
+import { nowPlaying } from "@/lib/musicSignal"
 import styles from "./GlorpPeek.module.scss"
 
 /**
@@ -59,8 +60,10 @@ export function GlorpPeek() {
   }
   const visit = () => {
     clear()
-    setMood("curious")
-    setQuip(line())
+    // Mid-song, glorp comes to listen: it dances on the beat and talks music.
+    const song = nowPlaying()
+    setMood(song ? "dancing" : "curious")
+    setQuip(song ? listeningQuip(song) : line())
     setPhase("rising")
     later(() => setPhase("here"), 50)
     later(leave, STAY_MS)
@@ -116,7 +119,7 @@ export function GlorpPeek() {
           later(leave, 2_200)
         }}
       >
-        <GlorpFace mood={mood} interval={700} />
+        <GlorpFace mood={mood} interval={700} beat={mood === "dancing"} />
       </button>
     </div>
   )

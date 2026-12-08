@@ -19,9 +19,12 @@ Conventions
 - [ ] Sanitizer → allowlist: `rehype-sanitize` with a schema for KaTeX, sidenotes, telescopic/callout
       markup, island `data-*` and `VIDEO_FRAME_HOSTS` iframes; only with a corpus diff proving every
       rendered note is unchanged (garden-reset follow-ups).
-- [ ] Rooms contract + lint boundary (`defineRoom`), with the background/music state machines:
-      one `bgEnabled` + derived effective mode (drop `lastBgMode`/`autoChamberRef`), one `music` state,
-      `activeGraphSlug` derived from the route. This is ideas.md session 5.
+- [~] Rooms contract + lint boundary (`defineRoom`, `src/rooms/index.ts`), with the background/music
+      state machines: shipped 2026-12-08. Remaining: rooms contribute their own prompt commands
+      (today one registry in `src/features/terminal`); the OS hosts other rooms' windows through the
+      contract instead of importing chat/wiki/games in `apps.tsx`; per-room store slices; clear the
+      ratchet in `eslint.config.mjs` (NoteRenderer → WikiInfobox; move WikiShell/ChatShell into
+      their rooms).
 - [ ] Sweep (phase 8): `activeOverlay`, `GameCabinet` owning zen (HeXO, Collider, SIGIL, Snake and Life
       still carry their own), dependency cuts.
 

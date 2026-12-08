@@ -6,7 +6,7 @@ Quick-start for AI agents working on this codebase. Read this first, refer to `d
 
 ## What This Is
 
-Custom React 19 + Vite 6 SPA. A digital garden (notes, essays, collections) at `subsurfaces.net`, with wiki, chat, and OS subdomains. Four shells, one codebase — see [Four Shells](#four-shells). Deployed as a Cloudflare Worker (not Pages — despite the name).
+Custom React 19 + Vite 6 SPA. A digital garden (notes, essays, collections) at `subsurfaces.net`, with wiki, chat, OS and music subdomains. Five shells, one codebase — see [Shells and rooms](#shells-and-rooms). Deployed as a Cloudflare Worker (not Pages — despite the name).
 
 **Not Quartz, not Next.js, not Astro.** Fully custom.
 
@@ -47,7 +47,7 @@ Dev dashboard: `/__dev` (dev mode only).
 | `src/components/layout/` | AppShell, WikiShell, TerminalTitle, PhoneBar (the phone's one bottom bar), ThemePanel (Settings), QuickControls, BgCanvas | Yes |
 | `src/features/ambience/` | The sky: seasonal flurries, Light follows the sun, live weather (`sky.ts` is the pure maths, tested by `scripts/test-sky.ts`) | Yes |
 | `src/features/glorp/` | Glorp, the resident alien: one definition shared by the homepage avatar, the OS pet (Petri), GlorpPeek and the `glorp` command | Yes |
-| `src/features/dock/` | The dock: one right-hand panel for the prompt, philchat and (garden, desktop) the turntable (replaced search, command palette, cheat sheet, the Ctrl+P window and SideChat). On desktop, opening the music player opens the dock's `music` tab and closing one closes the other (the store owns this: `setIsMusicExpanded` / `playerFollowsDock`); phones keep the floating player | Yes |
+| `src/features/dock/` | The dock: one right-hand panel for the prompt, philchat and (garden, desktop) the turntable (replaced search, command palette, cheat sheet, the Ctrl+P window and SideChat). On desktop, opening the music player opens the dock's `music` tab and closing one closes the other (the store owns this: `setMusic` / `playerFollowsDock`). Dragging the player's header out of the dock floats it (`musicPlace: "float"`, the tab disappears); dropping it at the right edge docks it. Phones keep the floating player | Yes |
 | `src/components/ui/` | Page + feature components, grouped: `chat/ wiki/ reader/ games/ shelves/ graph/ music/ overlays/ composer/` + small shared bits flat | Yes |
 | `src/components/panel/` | PanelStack, PanelCard, usePanelClick | Yes |
 | `src/features/boot/` | Reusable terminal/POST generators, playback, seed, rng, markdown and chatbot helpers (the old BootPage is retired) | Yes |
@@ -124,7 +124,7 @@ Dev dashboard: `/__dev` (dev mode only).
 
 **System page slugs** have pure metadata in `src/config/system-pages-meta.ts` and matching lazy component entries in `src/config/system-pages.ts`: `graph`, `chess`, `hexo`, `sigil`, `bookshelf`, `movieshelf`, `music-library`, `arcade`, plus the smaller games/toys. `filament` is only a "has moved" notice (`FilamentMovedPage`): FILAMENT was extracted into its own project (`../filament`, planned `filament.subsurfaces.net`) on 2026-11-08. The key sets must stay identical; `npm test` checks parity.
 
-**Background modes** (`BgCanvas.tsx`): `murmuration` (default), `graph`, `vectors`, `dots`, `terminal`, `chamber`, `isometric`, `orrery`, `lightning`, `attractor`, `cartography`, and the typographic `prose`, `sediment`, `palimpsest`, `rivers`, `cutup`, `concordance`, `teletype` — all user-selectable, ordered by `BG_MODES` in the store — plus page-scoped `chess`/`hexo`. Retired or renamed modes in a saved setting are mapped by `BG_MODE_RENAMES` (store). Dispatch is one `DRAW` table in `BgCanvas.tsx`. Game pages auto-switch their themed bg via the slug map in `BgCanvas` (`sigil`/`collider` → `chamber`); `chamber` is also user-selectable, so its auto-switch bypasses `setBgMode` (preserving `lastBgMode`) and reverts only when it was page-triggered (`autoChamberRef`). Background drawing functions are modularized in `src/lib/backgrounds/` with DPR clamped to 1.25 (1.5 on phones) and frame pacing capped at 60 FPS. Newer modes keep their own scratch state via `perState()` (`src/lib/backgrounds/scratch.ts`, reseeded when `state.epoch` bumps on resize) rather than adding `BgState` fields; the typographic modes take their words from `src/lib/backgrounds/corpus.ts` (the built note JSON, never blocking a frame) and set type with `src/lib/textlayout.ts` (off-DOM line breaking, also used by `src/lib/shrinkwrap.ts` to even the lines of epigraphs and pull quotes). SIGIL board generation lives in `src/lib/sigil.ts` (pure, tested by `scripts/test-sigil.ts`).
+**Background modes** (`BgCanvas.tsx`): `murmuration` (default), `graph`, `vectors`, `dots`, `terminal`, `chamber`, `isometric`, `orrery`, `lightning`, `attractor`, `cartography`, and the typographic `prose`, `sediment`, `palimpsest`, `rivers`, `cutup`, `concordance`, `teletype` — all user-selectable, ordered by `BG_MODES` in the store — plus page-scoped `chess`/`hexo`. Retired or renamed modes in a saved setting are mapped by `BG_MODE_RENAMES` (store). Dispatch is one `DRAW` table in `BgCanvas.tsx`. **The drawn mode is derived, never switched:** the store holds `bgEnabled` and `bgMode` (the reader's choice, always an `AmbientMode`), and `effectiveBgMode(state)` returns the page's own board while you're on it (rooms declare these: `backgrounds` in `src/rooms/index.ts`, e.g. `chess`, `hexo`, `sigil`/`collider` → `chamber`), else `bgMode`. BgCanvas draws `useStore(effectiveBgMode)`. Nothing sets the background on navigation; `lastBgMode`, `bgStyle` and `autoChamberRef` are gone (2026-12-08; a saved `bgStyle: "off"` migrates to `bgEnabled: false`). Background drawing functions are modularized in `src/lib/backgrounds/` with DPR clamped to 1.25 (1.5 on phones) and frame pacing capped at 60 FPS. Newer modes keep their own scratch state via `perState()` (`src/lib/backgrounds/scratch.ts`, reseeded when `state.epoch` bumps on resize) rather than adding `BgState` fields; the typographic modes take their words from `src/lib/backgrounds/corpus.ts` (the built note JSON, never blocking a frame) and set type with `src/lib/textlayout.ts` (off-DOM line breaking, also used by `src/lib/shrinkwrap.ts` to even the lines of epigraphs and pull quotes). SIGIL board generation lives in `src/lib/sigil.ts` (pure, tested by `scripts/test-sigil.ts`).
 
 **Every ambient mode is config-driven** via `config.backgrounds.<mode>` (`src/config/site-defaults.ts`) — each `drawX(ctx, state, config)` reads its own block. The `\` **Settings** panel (`ThemePanel.tsx`) tunes backgrounds from a schema: `BG_CONTROLS` in `src/components/layout/bgControls.ts` maps each mode → its sliders, and the "Tune" disclosure edits whatever mode is live. **Adding a mode = draw fn + one `config.backgrounds` block + one `BG_CONTROLS` entry + `BG_MODES`/`BgMode`/`BG_META` in the store.** That checklist is **type-enforced**, not just documented (ROADMAP §28.12): `BackgroundsConfig` in `src/types/backgrounds.ts` is a mapped type over `Exclude<BgMode, "chess" | "hexo">` and `site-defaults.ts` `satisfies` it, so a mode without its config block fails `tsc` by name. `BgCanvas` state/config are fully typed (`BgState`, no `any`). Mode **labels** live once, in `BG_META` beside `BG_MODES` in the store — `ThemePanel` and the prompt's `bg` command both read it, so don't reintroduce a label `switch`. Global **`bgOpacity`** (persisted store key, Settings "Intensity") is folded into `readerTarget`, so every mode honours it for free via the existing `* readerAlpha` sites.
 
@@ -148,7 +148,9 @@ Dev dashboard: `/__dev` (dev mode only).
 
 ---
 
-## Four Shells
+## Shells and rooms
+
+**Rooms** (`src/rooms/index.ts`) are the systems beside the notes, each declared with `defineRoom({ id, title, note?, host?, dev?, shell?, overlays?, backgrounds? })`. A room with a `host` renders its `shell` on that subdomain; `useShell()` and AppShell read the table, so a new subdomain is one entry there plus a Worker custom domain in `wrangler.toml` (and the origin in `ALLOWED_ORIGINS`). **Boundary:** core code (store, lib, hooks, config, layout, panel, reader, terminal, dock, ambience, glorp) never statically imports a room directory (`features/os`, `features/write`, `ui/games`, `ui/chat`, `ui/wiki`); ESLint `no-restricted-imports` enforces it (`eslint.config.mjs`, with a short commented ratchet list). Go in through a loader in `src/rooms` or `lazy(() => import(...))`.
 
 | Shell | Activates when | Has | Doesn't have |
 |---|---|---|---|
@@ -156,10 +158,11 @@ Dev dashboard: `/__dev` (dev mode only).
 | WikiShell | `wiki.subsurfaces.net` or `VITE_WIKI_MODE=true` | ThemePanel, WikiSearchBox, LinkPreview, breadcrumb, dock (prompt + philchat) | Music, panels, graph |
 | ChatShell | `chat.subsurfaces.net` or `VITE_CHAT_MODE=true` | **Cold storage (2026-11-08):** just the bare room (ChatPage), for the dock's pop-out. The old chat site is at git tag `cold-storage/chat-shell` | Everything else: philchat lives in the dock |
 | OSShell | `os.subsurfaces.net` or `VITE_OS_MODE=true` | Finite POST/logon, windowed personal-machine desktop, shared terminal/programs | Main-site panel stack/navigation |
+| MusicShell | `music.subsurfaces.net` or `VITE_MUSIC_MODE=true` | The turntable alone (`<MusicPlayer standalone />`), opened by the player's "its own window" button with `?track=<slug>&t=<s>&play=1`; it outlives the garden tab, which PiP can't | Everything else |
 
-Detection: `useShell()` hook in `src/hooks/useShell.ts` returns `"main" | "wiki" | "chat" | "os"`. `useIsWiki()` / `useIsChat()` / `useIsOS()` are thin wrappers. AppShell calls all hooks first (React rules), then conditionally returns the other shells.
+Detection: `useShell()` / `currentShell()` in `src/hooks/useShell.ts` return `"main"` or a host room's id, from the rooms table (host, `VITE_*_MODE`, or in dev `?shell=<id>`, which is what `roomUrl()` opens locally). `useIsWiki()` is a thin wrapper. AppShell calls all hooks first (React rules), then renders the room's shell if there is one.
 
-**`VITE_WIKI_MODE`** / **`VITE_CHAT_MODE`** / **`VITE_OS_MODE`** — for local dev testing. Must NEVER be set in CF build env.
+**`VITE_WIKI_MODE`** / **`VITE_CHAT_MODE`** / **`VITE_OS_MODE`** / **`VITE_MUSIC_MODE`** — for local dev testing. Must NEVER be set in CF build env.
 
 ---
 
@@ -169,7 +172,7 @@ Detection: `useShell()` hook in `src/hooks/useShell.ts` returns `"main" | "wiki"
 - **Trigger:** Push to `master` → CF auto-build
 - **Build output:** `dist/`
 - **SPA routing:** `wrangler.toml` `[assets]` block (`not_found_handling = "single-page-application"`, `run_worker_first = true`)
-- **Custom domains:** `subsurfaces.net`, `www.subsurfaces.net`, `wiki.subsurfaces.net`, `chat.subsurfaces.net`, `os.subsurfaces.net` (Worker custom domains)
+- **Custom domains:** `subsurfaces.net`, `www.subsurfaces.net`, `wiki.subsurfaces.net`, `chat.subsurfaces.net`, `os.subsurfaces.net`, `music.subsurfaces.net` (Worker custom domains)
 - **Worker/API:** `src/worker/index.ts` — one Cloudflare Worker serves API routes, static assets, and per-route OG/meta injection. Excluded from the Vite SPA build and `tsconfig.json`; compiled by Wrangler/CF and type-checked via `tsconfig.worker.json`.
 
 ### Worker architecture (src/worker/)
@@ -221,6 +224,8 @@ Handler signature: `(ctx: RouteCtx) => Promise<Response>` where `RouteCtx = { re
 24. **OS desktop chrome may import `appRegistry.tsx`, not `apps.tsx`.** The registry is metadata plus `lazy()` loaders; `apps.tsx` is the large built-in implementation chunk, and heavyweight terminal/wiki/chat/Solitaire surfaces have their own nested boundaries. Keep app code behind that line, wrap every window in `ProgramBoundary`, and add behavior coverage to `osInteractions.test.tsx`.
 25. **Every bar/menu action is also a prompt command.** QuickControls, the phone's PhoneBar and Settings are shortcuts onto the registry in `src/features/terminal/commands.ts` (+ `siteCommands.ts`), which the dock's prompt completes with Tab. Add a new user-facing action as a command first; `scripts/test-terminal.ts` checks registry/help/completion parity and that site commands never reach the OS.
 
+26. **The turntable is physical; keep it that way.** `src/lib/scratchEngine.ts` is the platter: one AudioWorklet per AudioContext (`public/scratch-processor.js`, must stay in `public/`) that holds the decoded track and plays it at any signed speed. Scratching, spin-down on pause and spin-up on play all `engage()` it; a newer engagement supersedes an older one and keeps the platter's position. It only acts once the track is decoded (`platterReady`, after the player has been open); otherwise play/pause are plain. Speed is the `<audio>` element's `playbackRate` with `preservesPitch = false` (pitch fader × 33/45, `setPlatterRate` keeps the worklet in step). The chain in `MusicContext`: mixBus → HPF → LPF → (EQ bands, bypassable) → fxBus → analyser → master, with reverb as a send that is only wired while it's up and the dust loop straight into the master while playing. **The beat** lives in `src/lib/musicSignal.ts` (a 150 Hz low-passed, unsmoothed analyser; `samplePulse(now)` is cached per frame): the background reads it as `state.pulse` (brightens every mode, murmuration surges; Settings "Moves to the music" / `bg beat`), glorp dances to it (`GlorpFace beat`). Read the music from outside React through that module, never by subscribing to `useMusic()` in a hot path. Record geometry (grooves, tone arm, needle drop) is `src/components/ui/music/record.ts`; synthesised sounds are `vinylSounds.ts`; the deck strip is `DeckStrip.tsx`, and each of its controls is a prompt command (`pitch`, `rpm`, `fx`, `dust`).
+
 ---
 
 ## Adding Things
@@ -263,7 +268,9 @@ SCSS files: `tokens.scss` → `base.scss` → `global.scss` (imports all others)
 
 ## Zustand Store (single flat store)
 
-Key slices: `theme`, `accentBase`, `bgMode`, `panelStack`, `activeGraphSlug`, `activeLayout`, `contentIndex`, `sessionOverrides`, overlay toggles (`dock` = `"prompt" | "chat" | "music" | null`, `isGraphOpen`, `isThemePanelOpen`, `isMusicOpen`). The dock pushes the page over via the `--dock-width` CSS variable (set by `Dock.tsx`, read by the shells, QuickControls and Settings).
+Key slices: `theme`, `accentBase`, `bgEnabled` + `bgMode` (drawn mode derived, see Background modes), `panelStack`, `routeSlug`, `activeGraphSlug`, `activeLayout`, `contentIndex`, `sessionOverrides`, overlay toggles (`dock` = `"prompt" | "chat" | "music" | null`, `isGraphOpen`, `isThemePanelOpen`), and music as one state: `music` = `"closed" | "bar" | "player"`, `musicPlace` = `"dock" | "float"` (persisted, with `musicFloatPos`), `isMusicPopped` (PiP).
+
+**`activeGraphSlug` is derived, never set:** the newest panel card's slug, else `routeSlug`. `routeSlug` is set in one place, a `router.subscribe("onResolved")` in `src/router.tsx`; a route change also retires the panel cards. The stack actions re-derive it. The dock pushes the page over via the `--dock-width` CSS variable (set by `Dock.tsx`, read by the shells, QuickControls and Settings).
 
 ---
 

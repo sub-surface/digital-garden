@@ -5,6 +5,7 @@ import type { PanelCard, ContentIndex, NoteMetadata } from "@/types/content"
 import { SITE_DEFAULTS, type SiteConfig } from "@/config/site-defaults"
 import { isPhoneViewport } from "@/config/breakpoints"
 import type { BotFlavour } from "@/lib/chessBot"
+import { pageBackground } from "@/rooms"
 
 function hexToHsl(hex: string): [number, number, number] {
   const r = parseInt(hex.slice(1, 3), 16) / 255
@@ -48,19 +49,21 @@ function applyTheme(theme: "light" | "dark") {
   document.documentElement.setAttribute("data-theme", theme)
 }
 
-/** All ambient modes are user-selectable; chess/hexo are page-scoped boards. */
-export type BgMode =
-  | "murmuration" | "graph" | "vectors" | "dots" | "terminal"
-  | "chamber" | "isometric" | "orrery" | "lightning" | "attractor" | "cartography"
-  | "prose" | "sediment" | "palimpsest" | "rivers" | "cutup" | "concordance" | "teletype"
-  | "chess" | "hexo"
-
 /** The user-facing cycle/picker order (page-scoped boards excluded). */
 export const BG_MODES = [
   "murmuration", "graph", "vectors", "dots", "terminal",
   "chamber", "isometric", "orrery", "lightning", "attractor", "cartography",
   "prose", "sediment", "palimpsest", "rivers", "cutup", "concordance", "teletype",
 ] as const
+
+/** A mode the reader can choose. */
+export type AmbientMode = (typeof BG_MODES)[number]
+/** Everything BgCanvas can draw: the ambient modes plus the page-scoped boards. */
+export type BgMode = AmbientMode | "chess" | "hexo"
+
+export function isAmbientMode(mode: string): mode is AmbientMode {
+  return (BG_MODES as readonly string[]).includes(mode)
+}
 
 /**
  * Persisted modes that were renamed or retired (2026-11-09), so a saved
@@ -101,6 +104,14 @@ export const BG_META: Record<string, { label: string; desc: string }> = {
 }
 
 export type DockTab = "prompt" | "chat" | "music"
+
+/**
+ * The music player's one state. `bar`: the now-playing strip (phones'
+ * PhoneBar); `player`: the turntable, which on phones also shows the strip.
+ */
+export type MusicView = "closed" | "bar" | "player"
+/** Where the desktop turntable sits: the dock's tab, or floating where it was dragged. */
+export type MusicPlace = "dock" | "float"
 
 export interface WeatherNow {
   code: number
@@ -202,28 +213,36 @@ interface GardenStore {
   isGraphOpen: boolean
   setGraphOpen: (open: boolean) => void
 
-  // Music
-  isMusicOpen: boolean
-  toggleMusic: () => void
-  isMusicExpanded: boolean
-  /** On desktop, opening the player opens the dock's turntable tab (and closing one closes the other). */
-  setIsMusicExpanded: (expanded: boolean) => void
+  // Music: one state (closed / bar / player). On desktop with the player in
+  // the dock, opening the player opens the dock's turntable tab and closing
+  // one closes the other.
+  music: MusicView
+  setMusic: (view: MusicView) => void
+  /** Desktop placement (persisted): docked, or floating at `musicFloatPos`. */
+  musicPlace: MusicPlace
+  setMusicPlace: (place: MusicPlace) => void
+  musicFloatPos: { x: number; y: number } | null
+  setMusicFloatPos: (pos: { x: number; y: number }) => void
   /** The player is in its own Picture-in-Picture window (set by MusicPlayer). */
   isMusicPopped: boolean
   setIsMusicPopped: (popped: boolean) => void
   isPlaylistExpanded: boolean
   setIsPlaylistExpanded: (expanded: boolean) => void
 
-  // Background
-  bgMode: BgMode
-  lastBgMode: BgMode
-  bgStyle: "vectors" | "glyphs" | "off"
+  // Background: whether it runs, and the mode the reader chose. What is
+  // actually drawn is derived (`effectiveBgMode`): a page with a board of its
+  // own (chess, HeXO, SIGIL's chamber) draws that while you're on it.
+  bgEnabled: boolean
+  /** The background moves to the music: brightens on each kick, the flock surges. */
+  bgBeat: boolean
+  setBgBeat: (on: boolean) => void
+  bgMode: AmbientMode
   /** Global intensity multiplier applied to EVERY background mode (0–1),
    * folded into the reader-dim pipeline so all modes honour it for free. */
   bgOpacity: number
-  setBgMode: (mode: GardenStore["bgMode"]) => void
+  setBgEnabled: (on: boolean) => void
+  setBgMode: (mode: AmbientMode) => void
   cycleBgMode: () => void
-  setBgStyle: (style: GardenStore["bgStyle"]) => void
   setBgOpacity: (v: number) => void
 
   // Chess
@@ -237,9 +256,14 @@ interface GardenStore {
   removeCard: (index: number) => void
   clearStack: () => void
 
-  // Graph state
+  /** The page the route shows; set only by the router (src/router.tsx). */
+  routeSlug: string
+  setRouteSlug: (slug: string) => void
+  /**
+   * Derived, never set directly: the newest panel card if any, else the route.
+   * The graph, the title, the prompt and the page backgrounds all follow it.
+   */
   activeGraphSlug: string
-  setActiveGraphSlug: (slug: string) => void
 
   activeLayout: "article" | "note" | "game"
   setActiveLayout: (layout: "article" | "note" | "game") => void
@@ -289,9 +313,20 @@ const getInitialAccent = (): string => legacy("accentBase", String, "#427ab4")
 const PERSISTED_KEYS = [
   "theme", "accentBase", "readerMeasureCh", "readerScale", "dockWidth", "promptHistory",
   "chessBot", "chatDensity", "chatFontScale", "bgOpacity",
-  "bgMode", "bgStyle", "readerShowBg", "settingsCollapsed",
+  "bgMode", "bgEnabled", "bgBeat", "readerShowBg", "settingsCollapsed",
   "seasonal", "skyLight", "liveWeather", "glorpVisits",
+  "musicPlace", "musicFloatPos",
 ] as const
+
+/** The background actually drawn: the page's own board, else the reader's choice. */
+export function effectiveBgMode(s: { bgMode: AmbientMode; activeGraphSlug: string }): BgMode {
+  return pageBackground(s.activeGraphSlug) ?? s.bgMode
+}
+
+/** The active slug, derived: newest panel card, else the route. */
+function activeSlugOf(panelStack: PanelCard[], routeSlug: string): string {
+  return panelStack[panelStack.length - 1]?.slug ?? routeSlug
+}
 
 /** Reader typography steps (ThemePanel steppers, QuickControls, `[ ] - =` keys). */
 export const READER_MEASURE_STEPS = [50, 60, 70, 80, 90, 100, 110, 120] as const
@@ -317,10 +352,18 @@ function dockedPlayer(): boolean {
   return typeof window !== "undefined" && !isPhoneViewport()
 }
 
-/** Opening or leaving the dock's music tab opens or closes the player (unless it's popped out). */
-function playerFollowsDock(s: { isMusicExpanded: boolean; isMusicPopped: boolean }, next: DockTab | null) {
-  if (!dockedPlayer() || s.isMusicPopped) return {}
-  return { isMusicExpanded: next === "music" }
+type MusicSlice = Pick<GardenStore, "music" | "musicPlace" | "isMusicPopped">
+
+/** The player is the dock's tab right now (desktop, docked, not popped out). */
+function playerInDock(s: MusicSlice): boolean {
+  return dockedPlayer() && s.musicPlace === "dock" && !s.isMusicPopped
+}
+
+/** Opening or leaving the dock's music tab opens or closes the player. */
+function playerFollowsDock(s: MusicSlice, next: DockTab | null): Partial<GardenStore> {
+  if (!playerInDock(s)) return {}
+  if (next === "music") return { music: "player" }
+  return s.music === "player" ? { music: "bar" } : {}
 }
 
 export const useStore = create<GardenStore>()(
@@ -428,62 +471,75 @@ export const useStore = create<GardenStore>()(
       setGraphOpen: (isGraphOpen) => set({ isGraphOpen }),
 
       // Music
-      isMusicOpen: false,
-      toggleMusic: () => set((s) => ({ isMusicOpen: !s.isMusicOpen })),
-      isMusicExpanded: false,
-      setIsMusicExpanded: (isMusicExpanded) =>
+      music: "closed",
+      setMusic: (music) =>
         set((s) => {
-          if (!dockedPlayer() || s.isMusicPopped) return { isMusicExpanded }
-          if (isMusicExpanded) return { isMusicExpanded, dock: "music" }
-          return { isMusicExpanded, dock: s.dock === "music" ? null : s.dock }
+          if (!playerInDock(s)) return { music }
+          if (music === "player") return { music, dock: "music" }
+          return { music, dock: s.dock === "music" ? null : s.dock }
         }),
+      musicPlace: "dock",
+      setMusicPlace: (musicPlace) =>
+        set((s) => {
+          if (musicPlace === s.musicPlace) return {}
+          // Floating out of the dock leaves the dock's (now empty) tab; docking
+          // an open player opens it.
+          if (musicPlace === "float") return { musicPlace, dock: s.dock === "music" ? null : s.dock }
+          return s.music === "player" && dockedPlayer() && !s.isMusicPopped
+            ? { musicPlace, dock: "music" }
+            : { musicPlace }
+        }),
+      musicFloatPos: null,
+      setMusicFloatPos: (musicFloatPos) => set({ musicFloatPos }),
       isMusicPopped: false,
       setIsMusicPopped: (isMusicPopped) => set({ isMusicPopped }),
       isPlaylistExpanded: false,
       setIsPlaylistExpanded: (isPlaylistExpanded) => set({ isPlaylistExpanded }),
 
       // Background
+      bgEnabled: true,
+      bgBeat: true,
+      setBgBeat: (bgBeat) => set({ bgBeat }),
       bgMode: "murmuration",
-      lastBgMode: "murmuration",
-      bgStyle: "vectors",
       bgOpacity: legacy("bgOpacity", (v) => Math.min(1, Math.max(0, parseFloat(v))) || 1, 1),
-      setBgMode: (bgMode) =>
-        set((s) => ({
-          bgMode,
-          lastBgMode: bgMode === "chess" || bgMode === "hexo" ? s.lastBgMode : bgMode,
-        })),
+      setBgEnabled: (bgEnabled) => set({ bgEnabled }),
+      setBgMode: (bgMode) => set({ bgMode }),
       cycleBgMode: () =>
-        set((s) => {
-          const idx = BG_MODES.indexOf(s.bgMode as typeof BG_MODES[number])
-          const next = BG_MODES[(idx + 1) % BG_MODES.length]
-          return { bgMode: next, lastBgMode: next }
-        }),
-      setBgStyle: (bgStyle) => set({ bgStyle }),
+        set((s) => ({ bgMode: BG_MODES[(BG_MODES.indexOf(s.bgMode) + 1) % BG_MODES.length] })),
       setBgOpacity: (bgOpacity) => set({ bgOpacity: Math.min(1, Math.max(0, bgOpacity)) }),
 
       // Chess
       chessBot: legacy<BotFlavour>("chessBot", (v) => v as BotFlavour, "casual"),
       setChessBot: (chessBot) => set({ chessBot }),
 
-      // Panel navigation
+      // Panel navigation. Every change to the stack or the route re-derives
+      // activeGraphSlug, so nothing else may set it.
       panelStack: [],
       pushCard: (card, fromDepth) =>
         set((s) => {
           const depth = fromDepth + 1
-          const trimmed = s.panelStack.slice(0, depth)
-          return { panelStack: [...trimmed, { ...card, depth }] }
+          const panelStack = [...s.panelStack.slice(0, depth), { ...card, depth }]
+          return { panelStack, activeGraphSlug: activeSlugOf(panelStack, s.routeSlug) }
         }),
       popCard: () =>
-        set((s) => ({ panelStack: s.panelStack.slice(0, -1) })),
+        set((s) => {
+          const panelStack = s.panelStack.slice(0, -1)
+          return { panelStack, activeGraphSlug: activeSlugOf(panelStack, s.routeSlug) }
+        }),
       removeCard: (index) =>
-        set((s) => ({
-          panelStack: s.panelStack.slice(0, index),
-        })),
-      clearStack: () => set({ panelStack: [] }),
+        set((s) => {
+          const panelStack = s.panelStack.slice(0, index)
+          return { panelStack, activeGraphSlug: activeSlugOf(panelStack, s.routeSlug) }
+        }),
+      clearStack: () => set((s) => ({ panelStack: [], activeGraphSlug: s.routeSlug })),
 
-      // Graph state
+      // A new page in the main pane retires the cards opened beside the old
+      // one (every in-app navigation already cleared them by hand; Back and
+      // the prompt's `goto` didn't, leaving cards about a page no longer shown).
+      routeSlug: "index",
+      setRouteSlug: (routeSlug) =>
+        set((s) => (s.routeSlug === routeSlug ? {} : { routeSlug, panelStack: [], activeGraphSlug: routeSlug })),
       activeGraphSlug: "index",
-      setActiveGraphSlug: (activeGraphSlug) => set({ activeGraphSlug }),
 
       activeLayout: "note",
       setActiveLayout: (activeLayout) => set({ activeLayout }),
@@ -520,17 +576,20 @@ export const useStore = create<GardenStore>()(
       name: "garden-settings",
       storage: createJSONStorage(() => localStorage),
       partialize: (s) => {
-        const out = Object.fromEntries(PERSISTED_KEYS.map((k) => [k, s[k]])) as Pick<GardenStore, typeof PERSISTED_KEYS[number]>
-        // Remember the background you chose, never one a page switched to
-        // (the chess/hexo boards, or SIGIL's chamber).
-        out.bgMode = (BG_MODES as readonly string[]).includes(s.lastBgMode) ? s.lastBgMode : "murmuration"
-        return out
+        // bgMode is only ever the reader's choice now (a page's own board is
+        // derived), so it persists as is.
+        return Object.fromEntries(PERSISTED_KEYS.map((k) => [k, s[k]])) as Pick<GardenStore, typeof PERSISTED_KEYS[number]>
       },
       merge: (persisted, current) => {
-        const merged = { ...current, ...(persisted as Partial<GardenStore>) }
-        merged.bgMode = BG_MODE_RENAMES[merged.bgMode] ?? merged.bgMode
-        if (!(BG_MODES as readonly string[]).includes(merged.bgMode)) merged.bgMode = "murmuration"
-        merged.lastBgMode = merged.bgMode
+        const saved = (persisted ?? {}) as Partial<GardenStore> & { bgStyle?: string; bgMode?: string }
+        const merged = { ...current, ...saved } as GardenStore
+        const mode = String(saved.bgMode ?? current.bgMode)
+        const renamed = BG_MODE_RENAMES[mode] ?? mode
+        merged.bgMode = isAmbientMode(renamed) ? renamed : "murmuration"
+        // Before 2026-12-08 "off" was a third bgStyle beside two unused looks.
+        if (saved.bgEnabled === undefined && saved.bgStyle !== undefined) merged.bgEnabled = saved.bgStyle !== "off"
+        delete (merged as { bgStyle?: unknown }).bgStyle
+        if (merged.musicPlace !== "dock" && merged.musicPlace !== "float") merged.musicPlace = "dock"
         return merged
       },
       onRehydrateStorage: () => (state) => {

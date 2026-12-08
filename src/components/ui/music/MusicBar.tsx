@@ -3,8 +3,8 @@ import { useMusic } from "./MusicContext"
 import styles from "./MusicBar.module.scss"
 
 export function MusicBar() {
-  const isExpanded = useStore((s) => s.isMusicExpanded)
-  const setIsExpanded = useStore((s) => s.setIsMusicExpanded)
+  const isExpanded = useStore((s) => s.music === "player")
+  const setMusic = useStore((s) => s.setMusic)
   const { isPlaying, togglePlay, nextTrack, prevTrack, currentTrack } = useMusic()
 
   if (!currentTrack) return null
@@ -47,7 +47,7 @@ export function MusicBar() {
       {/* 3. Expand Button (Now on the Right) */}
       <button
         className={styles.expandBtn}
-        onClick={() => setIsExpanded(!isExpanded)}
+        onClick={() => setMusic(isExpanded ? "bar" : "player")}
         title="Show details"
         aria-label={isExpanded ? "Hide player details" : "Show player details"}
         aria-expanded={isExpanded}

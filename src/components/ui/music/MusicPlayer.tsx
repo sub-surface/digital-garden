@@ -5,7 +5,11 @@ import { useMusic, useMusicClock } from "./MusicContext"
 import { usePopoutPlayer } from "./usePopoutPlayer"
 import { usePhoneViewport } from "@/hooks/usePhoneViewport"
 import { Sleeve } from "./Sleeve"
-import { startScratch, prewarmScratch, type ScratchSession } from "@/lib/scratchEngine"
+import { engage, groovesFor, onGrooves, prewarmScratch, trackKey, type Platter } from "@/lib/scratchEngine"
+import { ARM, LABEL_R, armAngle, drawGrooves, grooveRadius, labelInk, progressAt } from "./record"
+import { playNeedleDrop } from "./vinylSounds"
+import { DeckStrip } from "./DeckStrip"
+import { roomUrl } from "@/rooms"
 import styles from "./MusicPlayer.module.scss"
 
 /**
@@ -14,9 +18,26 @@ import styles from "./MusicPlayer.module.scss"
  * out, it fills its own Picture-in-Picture window. Turning the record over
  * ("sleeve") shows the back: details, liner notes, where the garden mentions it.
  */
-export function MusicPlayer() {
-  const isExpanded = useStore((s) => s.isMusicExpanded)
+/** Width of the floating card (desktop, dragged out of the dock). */
+const FLOAT_W = 240
+const EDGE = 8
+
+function clampFloat(x: number, y: number): { x: number; y: number } {
+  return {
+    x: Math.round(Math.min(Math.max(EDGE, x), window.innerWidth - FLOAT_W - EDGE)),
+    y: Math.round(Math.min(Math.max(EDGE, y), window.innerHeight - 96)),
+  }
+}
+
+/**
+ * `standalone`: the whole page is the turntable (the music room on
+ * music.subsurfaces.net), so it is always open and never docks or floats.
+ */
+export function MusicPlayer({ standalone = false }: { standalone?: boolean }) {
+  const isExpanded = useStore((s) => s.music === "player") || standalone
   const dock = useStore((s) => s.dock)
+  const place = useStore((s) => s.musicPlace)
+  const floatPos = useStore((s) => s.musicFloatPos)
   const isPhone = usePhoneViewport()
   // Which record is turned over: a new track always comes up face up.
   const [flippedSlug, setFlippedSlug] = useState<string | null>(null)
@@ -38,22 +59,72 @@ export function MusicPlayer() {
     analyser,
     audioRef,
     effectsInput,
+    playbackRate,
   } = useMusic()
   const { currentTime, duration } = useMusicClock()
+  const playingRef = useRef(isPlaying)
+  playingRef.current = isPlaying
+
+  // The label's ink, picked from the cover.
+  const [ink, setInk] = useState<string | null>(null)
+  useEffect(() => {
+    const cover = currentTrack?.cover
+    if (!cover || !isExpanded) return
+    let live = true
+    void labelInk(cover).then((c) => { if (live) setInk(c) })
+    return () => { live = false }
+  }, [currentTrack?.cover, isExpanded])
+
+  // The grooves, drawn from the track's loudness once the platter has decoded
+  // it (prewarm, below). The canvas can remount (dock ↔ float ↔ pop-out), so
+  // it's a callback ref with its own ResizeObserver.
+  const audioKey = currentTrack?.audio ? trackKey(currentTrack.audio) : ""
+  const [envelope, setEnvelope] = useState<Float32Array | undefined>(undefined)
+  useEffect(() => {
+    if (!audioKey) return
+    setEnvelope(groovesFor(audioKey))
+    return onGrooves((key) => { if (key === audioKey) setEnvelope(groovesFor(key)) })
+  }, [audioKey])
+  const envelopeRef = useRef(envelope)
+  envelopeRef.current = envelope
+  const grooveObserver = useRef<ResizeObserver | null>(null)
+  const [grooveCanvas, setGrooveCanvas] = useState<HTMLCanvasElement | null>(null)
+  useEffect(() => {
+    if (!grooveCanvas || !envelope) return
+    drawGrooves(grooveCanvas, envelope)
+    grooveObserver.current?.disconnect()
+    const observer = new ResizeObserver(() => {
+      if (envelopeRef.current) drawGrooves(grooveCanvas, envelopeRef.current)
+    })
+    observer.observe(grooveCanvas)
+    grooveObserver.current = observer
+    return () => observer.disconnect()
+  }, [grooveCanvas, envelope])
+
+  // The pitch fader and 33/45 turn the platter faster or slower: retime the
+  // CSS spin in place (updatePlaybackRate keeps its angle, so no jump).
+  const [discEl, setDiscEl] = useState<HTMLDivElement | null>(null)
+  useEffect(() => {
+    discEl?.getAnimations().forEach((a) => a.updatePlaybackRate(playbackRate))
+  }, [discEl, playbackRate])
 
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const vinylRef = useRef<HTMLDivElement>(null)
+  const panelRef = useRef<HTMLDivElement>(null)
   const [scratching, setScratching] = useState(false)
   const { popOut, pipWindow, isPopped, pipSupported } = usePopoutPlayer()
-  const docked = !isPhone && !isPopped
+  const desktopCard = !isPhone && !isPopped && !standalone
+  const docked = desktopCard && place === "dock"
+  const floating = desktopCard && place === "float"
 
   // Tell the store when the player is popped out, so changing dock tabs
   // doesn't close it; when it pops back in on desktop, it returns to the dock.
   useEffect(() => {
+    if (standalone) return
     const st = useStore.getState()
     st.setIsMusicPopped(isPopped)
-    if (!isPopped && !isPhone && st.isMusicExpanded && st.dock !== "music") st.openDock("music")
-  }, [isPopped, isPhone])
+    if (!isPopped && !isPhone && st.music === "player" && st.musicPlace === "dock" && st.dock !== "music") st.openDock("music")
+  }, [isPopped, isPhone, standalone])
 
   // The dock's pane, once it exists (the dock mounts lazily).
   const [host, setHost] = useState<HTMLElement | null>(null)
@@ -183,87 +254,121 @@ export function MusicPlayer() {
   // so this re-runs once audio is unlocked) and whenever the track changes. The
   // decode runs off-thread; a small delay avoids competing with first paint.
   useEffect(() => {
-    if (!isExpanded || !analyser || !currentTrack?.audio) return
+    if (!isExpanded || !effectsInput || !currentTrack?.audio) return
     const url = currentTrack.audio
-    const t = setTimeout(() => { void prewarmScratch(analyser, url) }, 150)
+    const t = setTimeout(() => { void prewarmScratch(effectsInput, url) }, 150)
     return () => clearTimeout(t)
-  }, [isExpanded, analyser, currentTrack?.audio])
+  }, [isExpanded, effectsInput, currentTrack?.audio])
 
-  // --- Scratch: drag the record to scratch it like a real turntable. ---
-  // <audio> can't play in reverse, so during a scratch we hand off to an
-  // AudioWorklet scratch engine that reads the decoded track at a signed,
-  // hand-driven velocity — true forward AND reverse, pitch-bending with hand
-  // speed, routed through the same analyser so the visualiser reacts too. On
-  // release we read the final position back and resume the <audio> element.
-  // Falls back to silent currentTime scrubbing if the engine can't start.
-  const onScratchDown = useCallback((e: React.PointerEvent) => {
+  // --- Hands on the record. A press waits to see what it is:
+  //  • drag → scratch. <audio> can't play backwards, so the platter (an
+  //    AudioWorklet reading the decoded track at a signed, hand-driven
+  //    velocity: src/lib/scratchEngine.ts) takes the sound, and on release
+  //    hands it back at the same point. The hand's speed is sampled once a
+  //    frame over the last ~40 ms of movement, so holding still holds the
+  //    record still. Falls back to silent scrubbing if the engine can't start.
+  //  • tap on the grooves → needle drop: the arm swings there and plays from
+  //    that point (outer rim = start of the side, label edge = the end).
+  //  • tap on the label → play / pause.
+  const onRecordDown = useCallback((e: React.PointerEvent) => {
     const vinyl = vinylRef.current
     const audio = audioRef.current
-    if (!vinyl || !audio) return
+    if (!vinyl || !audio || e.button > 0) return
     e.preventDefault()
     const rect = vinyl.getBoundingClientRect()
     const cx = rect.left + rect.width / 2
     const cy = rect.top + rect.height / 2
     const angleOf = (px: number, py: number) => Math.atan2(py - cy, px - cx)
-    const scratchOutput = effectsInput
+    const TWO_PI = Math.PI * 2
+    // A 33⅓ record turns 0.555 rev/s: that hand speed is normal playback.
+    const VEL_PER_REV_S = 1.8
+    const WINDOW_MS = 40
+    const startX = e.clientX, startY = e.clientY
+    try { vinyl.setPointerCapture(e.pointerId) } catch { /* not capturable */ }
 
+    let scratching = false
     let lastAngle = angleOf(e.clientX, e.clientY)
-    let lastT = e.timeStamp
     let rotation = 0
-    const wasPlaying = !audio.paused
-    const trackUrl = audio.currentSrc || audio.src
-    audio.pause()                       // worklet takes over the sound
-    setScratching(true)
-    vinyl.setPointerCapture(e.pointerId)
-
-    // start the real scratch engine (async); until it's ready, moves are buffered
-    let session: ScratchSession | null = null
-    let pendingVel = 0
+    const samples: Array<{ t: number; r: number }> = []
+    let wasPlaying = false
+    let platter: Platter | null = null
     let ended = false
-    if (scratchOutput && trackUrl) {
-      startScratch(scratchOutput, trackUrl, audio.currentTime, audio.volume).then((s) => {
-        if (ended) { s?.end() ; return }   // released before it loaded
-        session = s
-        if (session) session.setVelocity(pendingVel)
-      })
+    let raf = 0
+    let lastScrubRot = 0
+
+    const begin = (t: number) => {
+      scratching = true
+      samples.push({ t, r: 0 })
+      wasPlaying = playingRef.current
+      const trackUrl = audio.currentSrc || audio.src
+      audio.pause()                       // the platter takes the sound
+      setScratching(true)
+      if (effectsInput && trackUrl) {
+        engage(effectsInput, trackUrl, audio.currentTime, 1).then((p) => {
+          if (!p) return
+          if (ended) { void p.release(audio, wasPlaying); return }   // let go before it loaded
+          platter = p
+        })
+      }
+      raf = requestAnimationFrame(tick)
+    }
+
+    const tick = () => {
+      raf = requestAnimationFrame(tick)
+      const now = performance.now()
+      while (samples.length > 2 && samples[1].t < now - WINDOW_MS) samples.shift()
+      const base = samples[0]
+      const span = Math.max(now - base.t, 8)
+      const revPerSec = ((rotation - base.r) / TWO_PI) / (span / 1000)
+      const vel = Math.max(-4, Math.min(4, revPerSec * VEL_PER_REV_S))
+      if (platter) {
+        platter.setVelocity(vel)
+      } else if (rotation !== lastScrubRot) {
+        const d = ((rotation - lastScrubRot) / TWO_PI) * VEL_PER_REV_S
+        lastScrubRot = rotation
+        audio.currentTime = Math.max(0, Math.min(audio.duration || Infinity, audio.currentTime + d))
+      }
     }
 
     const onMove = (ev: PointerEvent) => {
+      if (!scratching) {
+        if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < 4) return
+        begin(ev.timeStamp)
+      }
       const a = angleOf(ev.clientX, ev.clientY)
       let d = a - lastAngle
-      if (d > Math.PI) d -= Math.PI * 2
-      else if (d < -Math.PI) d += Math.PI * 2
-      const dt = Math.max(1, ev.timeStamp - lastT)   // ms since last move
+      if (d > Math.PI) d -= TWO_PI
+      else if (d < -Math.PI) d += TWO_PI
       lastAngle = a
-      lastT = ev.timeStamp
       rotation += d
-
-      // angular velocity (rev/sec). A real 33⅓ record turns ~0.56 rev/s, so we
-      // map hand rev/sec to playback velocity with a little gain and clamp.
-      const revPerSec = (d / (Math.PI * 2)) / (dt / 1000)
-      const vel = Math.max(-4, Math.min(4, revPerSec * 1.8))
-      pendingVel = vel
-      if (session) {
-        session.setVelocity(vel)
-      } else {
-        // engine not ready (or unavailable): silent scrub fallback
-        const back = (d / (Math.PI * 2)) * 1.8
-        audio.currentTime = Math.max(0, Math.min(audio.duration || Infinity, audio.currentTime + back))
-      }
+      samples.push({ t: ev.timeStamp, r: rotation })
       vinyl.style.transform = `rotate(${rotation}rad)`
     }
 
-    const onUp = async (ev: PointerEvent) => {
+    const onUp = (ev: PointerEvent) => {
       window.removeEventListener("pointermove", onMove)
       window.removeEventListener("pointerup", onUp)
+      window.removeEventListener("pointercancel", onUp)
       try { vinyl.releasePointerCapture(ev.pointerId) } catch { /* already released */ }
-      setScratching(false)
       ended = true
-      // Ease the disc from its scratched angle back to rest instead of snapping.
-      // Normalise the accumulated rotation into (−π, π] so we glide the short way,
-      // then clear the inline transform (handing rotation back to the CSS spin)
-      // once the transition lands.
-      const TWO_PI = Math.PI * 2
+
+      if (!scratching) {
+        if (ev.type === "pointercancel") return
+        const radius = Math.hypot(ev.clientX - cx, ev.clientY - cy) / (rect.width / 2)
+        if (radius < LABEL_R) return togglePlay()
+        const progress = progressAt(radius)
+        if (progress === null || !audio.duration) return
+        if (effectsInput) playNeedleDrop(effectsInput)
+        seek(progress * audio.duration)
+        if (!playingRef.current) togglePlay()
+        return
+      }
+
+      cancelAnimationFrame(raf)
+      setScratching(false)
+      // Ease the disc from its scratched angle back to rest instead of snapping:
+      // normalise into (−π, π] so it glides the short way, then hand rotation
+      // back to the CSS spin once the transition lands.
       const resting = rotation - TWO_PI * Math.round(rotation / TWO_PI)
       vinyl.style.transform = `rotate(${resting}rad)`
       requestAnimationFrame(() => {
@@ -277,17 +382,87 @@ export function MusicPlayer() {
       }
       vinyl.addEventListener("transitionend", clear)
       setTimeout(clear, 450)   // safety if transitionend doesn't fire
-      if (session) {
-        const finalTime = await session.end()
-        if (Number.isFinite(finalTime)) audio.currentTime = finalTime
-      }
-      if (wasPlaying) audio.play().catch(() => { /* autoplay guard */ })
+      if (platter) void platter.release(audio, wasPlaying)
+      else if (wasPlaying) audio.play().catch(() => { /* autoplay guard */ })
     }
     window.addEventListener("pointermove", onMove)
     window.addEventListener("pointerup", onUp)
-  }, [audioRef, effectsInput])
+    // Touch: a gesture the browser takes over (or a lost capture) must end the
+    // scratch too, or the deck stayed silent until the next click.
+    window.addEventListener("pointercancel", onUp)
+  }, [audioRef, effectsInput, seek, togglePlay])
+
+  // --- Drag the card. Docked, pulling the header out of the dock floats it
+  // under the hand; floating, the header moves it, and letting go at the right
+  // edge docks it again. Position is written straight to the element while
+  // dragging and stored once on release.
+  const onHeaderDown = useCallback((e: React.PointerEvent) => {
+    if (isPhone || isPopped || standalone || e.button > 0) return
+    if ((e.target as HTMLElement).closest("button, a, input")) return
+    const panel = panelRef.current
+    if (!panel) return
+    e.preventDefault()
+    const r = panel.getBoundingClientRect()
+    let dx = Math.min(e.clientX - r.left, FLOAT_W - 24)
+    const dy = e.clientY - r.top
+    const startX = e.clientX, startY = e.clientY
+    let moved = false
+    let last: { x: number; y: number } | null = null
+
+    const onMove = (ev: PointerEvent) => {
+      const st = useStore.getState()
+      const threshold = st.musicPlace === "dock" ? 24 : 4
+      if (!moved && Math.hypot(ev.clientX - startX, ev.clientY - startY) < threshold) return
+      moved = true
+      const pos = clampFloat(ev.clientX - dx, ev.clientY - dy)
+      last = pos
+      if (st.musicPlace === "dock") {
+        dx = Math.min(dx, FLOAT_W / 2)
+        st.setMusicFloatPos(clampFloat(ev.clientX - dx, ev.clientY - dy))
+        st.setMusicPlace("float")
+        return
+      }
+      const el = panelRef.current
+      if (el) { el.style.left = `${pos.x}px`; el.style.top = `${pos.y}px` }
+    }
+    const onUp = (ev: PointerEvent) => {
+      window.removeEventListener("pointermove", onMove)
+      window.removeEventListener("pointerup", onUp)
+      window.removeEventListener("pointercancel", onUp)
+      if (!moved) return
+      const st = useStore.getState()
+      if (ev.clientX > window.innerWidth - 32) st.setMusicPlace("dock")
+      else if (last) st.setMusicFloatPos(last)
+    }
+    window.addEventListener("pointermove", onMove)
+    window.addEventListener("pointerup", onUp)
+    window.addEventListener("pointercancel", onUp)
+  }, [isPhone, isPopped, standalone])
+
+  // The turntable in a window of its own (the music room): it outlives this
+  // tab, which a Picture-in-Picture window can't. This tab stops playing so the
+  // two don't overlap.
+  const openOwnWindow = () => {
+    const url = new URL(roomUrl("music"))
+    if (currentTrack) url.searchParams.set("track", currentTrack.slug)
+    url.searchParams.set("t", String(Math.floor(audioRef.current?.currentTime ?? 0)))
+    if (isPlaying) url.searchParams.set("play", "1")
+    const win = window.open(url.href, "subsurfaces-turntable", "popup,width=360,height=640")
+    if (!win) return
+    if (isPlaying) togglePlay()
+    useStore.getState().setMusic("bar")
+  }
 
   if (!isExpanded) return null
+
+  const at = floatPos ?? { x: window.innerWidth - FLOAT_W - 16, y: 50 }
+  const clamped = clampFloat(at.x, at.y)
+  const floatStyle = { left: clamped.x, top: clamped.y } as React.CSSProperties
+
+  // The tone arm: on the record while it plays (or under a hand), tracking
+  // inward through the side; lifted back to its rest when paused.
+  const onRecord = isPlaying || scratching
+  const armDeg = onRecord && duration ? armAngle(grooveRadius(currentTime / duration)) : ARM.rest
 
   const formatTime = (time: number) => {
     const mins = Math.floor(time / 60)
@@ -296,8 +471,24 @@ export function MusicPlayer() {
   }
 
   const panel = (
-    <div className={`${styles.musicPanel} ${isPopped ? styles.popped : ""} ${docked ? styles.docked : ""}`} data-testid="music-player">
-      <div className={styles.header}>
+    <div
+      ref={panelRef}
+      className={[
+        styles.musicPanel,
+        isPopped && styles.popped,
+        docked && styles.docked,
+        floating && styles.floating,
+        standalone && styles.standalone,
+      ].filter(Boolean).join(" ")}
+      style={floating ? floatStyle : undefined}
+      data-testid="music-player"
+    >
+      <div
+        className={styles.header}
+        onPointerDown={desktopCard ? onHeaderDown : undefined}
+        data-draggable={desktopCard || undefined}
+        title={docked ? "Drag out of the dock to float it" : floating ? "Drag to move; drop at the right edge to dock it" : undefined}
+      >
         <div className={styles.trackMeta}>
           {currentTrack?.scUrl ? (
             <a
@@ -329,7 +520,33 @@ export function MusicPlayer() {
               </svg>
             </button>
           )}
-          {pipSupported && (
+          {desktopCard && (
+            <button
+              className={styles.iconAction}
+              onClick={() => useStore.getState().setMusicPlace(floating ? "dock" : "float")}
+              title={floating ? "Back into the dock" : "Float it over the page"}
+              aria-label={floating ? "Dock the player" : "Float the player"}
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                {floating
+                  ? <><rect x="3" y="4" width="18" height="16" rx="1" /><path d="M15 4v16" /></>
+                  : <><rect x="3" y="9" width="12" height="11" rx="1" /><path d="M9 5h11a1 1 0 0 1 1 1v9" /></>}
+              </svg>
+            </button>
+          )}
+          {!standalone && (
+            <button
+              className={styles.iconAction}
+              onClick={openOwnWindow}
+              title="Its own window: keeps playing after this tab closes"
+              aria-label="Open the turntable in its own window"
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                <path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" />
+              </svg>
+            </button>
+          )}
+          {pipSupported && !standalone && (
             <button
               className={`${styles.iconAction} ${isPopped ? styles.active : ""}`}
               onClick={popOut}
@@ -352,14 +569,16 @@ export function MusicPlayer() {
               <path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" />
             </svg>
           </button>
-          <button
-            className={styles.closeBtn}
-            onClick={() => useStore.getState().setIsMusicExpanded(false)}
-            title="Close Player"
-            aria-label="Close player"
-          >
-            &times;
-          </button>
+          {!standalone && (
+            <button
+              className={styles.closeBtn}
+              onClick={() => useStore.getState().setMusic("bar")}
+              title="Close Player"
+              aria-label="Close player"
+            >
+              &times;
+            </button>
+          )}
         </div>
       </div>
 
@@ -371,14 +590,17 @@ export function MusicPlayer() {
             <div
               ref={vinylRef}
               className={`${styles.vinyl} ${isPlaying ? styles.spinning : ""} ${scratching ? styles.scratching : ""}`}
-              onPointerDown={onScratchDown}
-              title="Drag to scratch"
+              onPointerDown={onRecordDown}
+              title="Drag to scratch · tap the grooves to drop the needle · tap the label to play or pause"
+              style={ink ? ({ "--label-ink": ink } as React.CSSProperties) : undefined}
             >
-              <div className={styles.disc}>
+              <div ref={setDiscEl} className={styles.disc} data-grooved={envelope ? "" : undefined}>
+                {envelope && <canvas ref={setGrooveCanvas} className={styles.grooves} aria-hidden="true" />}
                 <img src={currentTrack.cover} alt={currentTrack.title} className={styles.label} draggable={false} />
                 <span className={styles.spindle} />
               </div>
             </div>
+            <ToneArm deg={armDeg} />
             </div>
             <div className={`${styles.face} ${styles.back}`} aria-hidden={!flipped}>
               {flipped && <Sleeve track={currentTrack} index={currentTrackIndex} count={tracks.length} />}
@@ -440,6 +662,8 @@ export function MusicPlayer() {
             className={styles.volumeSlider}
           />
         </div>
+
+        <DeckStrip />
       </div>
 
       {isPlaylistOpen && (
@@ -466,4 +690,25 @@ export function MusicPlayer() {
   // Desktop: into the dock's turntable tab
   if (docked) return host ? createPortal(panel, host) : null
   return panel
+}
+
+/**
+ * The tone arm, drawn in the face's 0..100 box (see record.ts ARM): a base,
+ * a counterweight, the tube and a headshell whose stylus lands at the angle
+ * `armAngle` worked out. Decorative; the record itself takes the clicks.
+ */
+function ToneArm({ deg }: { deg: number }) {
+  const { px, py, length } = ARM
+  return (
+    <svg className={styles.arm} viewBox="0 0 100 100" aria-hidden="true">
+      <circle cx={px} cy={py} r={5.4} className={styles.armPlinth} />
+      <g className={styles.armBody} style={{ transform: `rotate(${deg}deg)` }}>
+        <rect x={px - 10} y={py - 2} width={5.5} height={4} rx={0.8} className={styles.armWeight} />
+        <line x1={px - 4.5} y1={py} x2={px + length - 7} y2={py} className={styles.armTube} />
+        <rect x={px + length - 8} y={py - 1.6} width={8.6} height={3.2} rx={0.7} className={styles.armHead} />
+        <circle cx={px + length} cy={py + 0.4} r={0.55} className={styles.armStylus} />
+      </g>
+      <circle cx={px} cy={py} r={2.1} className={styles.armPivot} />
+    </svg>
+  )
 }

@@ -500,7 +500,97 @@ const music: TerminalCommand[] = [
       ctx.print(`volume ${n}%`, "success")
     },
   },
+  {
+    name: "pitch",
+    group: "music",
+    help: { usage: "pitch [-8..8]", description: "The deck's pitch fader, in percent (0 resets)" },
+    run: (ctx, args) => {
+      const { deck } = ctx.music
+      if (!args[0]) return ctx.print(`pitch ${signed(deck.pitch * 100)}%`)
+      const n = Number(args[0].replace("%", ""))
+      if (!Number.isFinite(n) || Math.abs(n) > 8) return ctx.print("pitch: expected -8 to 8", "error")
+      deck.setPitch(n / 100)
+      ctx.print(`pitch ${signed(n)}%`, "success")
+    },
+  },
+  {
+    name: "rpm",
+    group: "music",
+    help: { usage: "rpm [33|45]", description: "Turntable speed (45 plays an LP far too fast)" },
+    complete: (_ctx, value) => matchesPrefix(["33", "45"], value),
+    run: (ctx, args) => {
+      const { deck } = ctx.music
+      if (!args[0]) return ctx.print(`${deck.rpm} rpm`)
+      if (args[0] !== "33" && args[0] !== "45") return ctx.print("rpm: 33 or 45", "error")
+      deck.setRpm(args[0] === "33" ? 33 : 45)
+      ctx.print(args[0] === "45" ? "45 rpm. chipmunks." : "33⅓ rpm", "success")
+    },
+  },
+  {
+    name: "fx",
+    group: "music",
+    help: { usage: "fx [hp|lp <hz>] [verb <0-100>] [off]", description: "Filters and reverb on the deck" },
+    complete: (_ctx, value) => matchesPrefix(["hp", "lp", "verb", "off"], value),
+    run: (ctx, args) => {
+      const { deck } = ctx.music
+      const [what, raw] = [args[0]?.toLowerCase(), args[1]?.toLowerCase()]
+      if (!what) {
+        const hp = deck.highpassHz <= 20 ? "off" : `${hz(deck.highpassHz)}`
+        const lp = deck.lowpassHz >= 20_000 ? "off" : `${hz(deck.lowpassHz)}`
+        return ctx.print(`hp ${hp} · lp ${lp} · verb ${deck.reverb === 0 ? "off" : Math.round(deck.reverb * 100)}`)
+      }
+      if (what === "off") {
+        deck.setHighpassHz(20)
+        deck.setLowpassHz(20_000)
+        deck.setReverb(0)
+        return ctx.print("fx off", "success")
+      }
+      if (what === "verb" || what === "reverb") {
+        const n = raw === "off" ? 0 : Number(raw)
+        if (!Number.isFinite(n) || n < 0 || n > 100) return ctx.print("fx verb: expected 0-100", "error")
+        deck.setReverb(n / 100)
+        return ctx.print(n ? `reverb ${n}` : "reverb off", "success")
+      }
+      if (what === "hp" || what === "lp") {
+        const off = what === "hp" ? 20 : 20_000
+        const n = raw === "off" ? off : parseHz(raw)
+        if (n === null) return ctx.print(`fx ${what}: a frequency, e.g. 300 or 2k`, "error")
+        if (what === "hp") deck.setHighpassHz(n)
+        else deck.setLowpassHz(n)
+        return ctx.print(n === off ? `${what} off` : `${what} ${hz(n)}`, "success")
+      }
+      ctx.print(`fx: no '${what}' (hp, lp, verb, off)`, "error")
+    },
+  },
+  {
+    name: "dust",
+    aliases: ["crackle"],
+    group: "music",
+    help: { usage: "dust [on|off]", description: "The sound of the record's surface" },
+    complete: (_ctx, value) => matchesPrefix(["on", "off"], value),
+    run: (ctx, args) => {
+      const { deck } = ctx.music
+      const on = args[0] === "on" ? true : args[0] === "off" ? false : !deck.crackle
+      deck.setCrackle(on)
+      ctx.print(on ? "dust on. (it plays while the record does)" : "dust off", "success")
+    },
+  },
 ]
+
+function signed(n: number): string {
+  return n === 0 ? "±0" : `${n > 0 ? "+" : "−"}${Math.abs(n).toFixed(1)}`
+}
+
+function hz(n: number): string {
+  return n >= 1000 ? `${(n / 1000).toFixed(1)} kHz` : `${n} Hz`
+}
+
+/** "300", "2k", "2.5khz" → Hz; null if it isn't a frequency. */
+function parseHz(raw: string | undefined): number | null {
+  const m = raw?.match(/^(\d+(?:\.\d+)?)\s*(k)?(?:hz)?$/)
+  if (!m) return null
+  return Math.round(Number(m[1]) * (m[2] ? 1000 : 1))
+}
 
 const people: TerminalCommand[] = [
   {

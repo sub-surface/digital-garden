@@ -19,7 +19,6 @@ export function usePanelClick() {
   const pushCard = useStore((s) => s.pushCard)
   const popCard = useStore((s) => s.popCard)
   const contentIndex = useStore((s) => s.contentIndex)
-  const setActiveGraphSlug = useStore((s) => s.setActiveGraphSlug)
   const shell = useShell()
   const navigate = useNavigate()
 
@@ -100,8 +99,6 @@ export function usePanelClick() {
         event.preventDefault()
         event.stopPropagation()
 
-        setActiveGraphSlug(slug)
-
         // Branch 2: client-side navigate, no panel card — destination or
         // current page is article/game, or mobile (no panel UI there anyway).
         // Either way a full reload would wipe React state (music, reader mode).
@@ -130,7 +127,7 @@ export function usePanelClick() {
     return () => {
       document.removeEventListener("click", handleClick, true)
     }
-  }, [pushCard, contentIndex, shell, setActiveGraphSlug, navigate])
+  }, [pushCard, contentIndex, shell, navigate])
 
   // Escape key: pop rightmost card
   useEffect(() => {

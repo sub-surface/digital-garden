@@ -16,21 +16,18 @@ end of this list, give or take the canvas.
    out of cold storage (git tag `cold-storage/chat-shell`) as a quiet feed
    for friends: profiles, notes and edits as events, pebbles (below). The
    dock keeps the live room.
-3. **Music.** Overhaul the turntable (scratching is laggy and sometimes
-   buggy; profile the AudioWorklet path), make the player draggable, and give
-   it a home of its own at `music.subsurfaces.net` so pop-out doesn't depend
-   on the garden (a small Worker serving the player + `music.json`; same R2
-   bucket).
+3. ~~**Music.**~~ Done 2026-12-08 (see Done). Left: check the scratch feel
+   on a real deck of tracks, and the "Music, further" ideas below.
 4. **The Desk.** Half done: daily notes are written in the browser at
    `/write` (2026-11-11), and `jot` appends to today's draft. Remaining:
    `content/desk.md` + a `desk` CLI in the jot/wavify idiom
    (`desk reading "…"`, `desk making "…"`, `desk haiku`), feeding the
    homepage's "On the desk" block (drafted by hand in `index.md` for now).
    An Obsidian plugin later, for the phone.
-5. **Rooms + the background state machine.** The rooms contract
-   (`defineRoom`), and the remaining audit items: one `bgEnabled` + derived
-   effective mode (drop `lastBgMode`/`autoChamberRef`), one `music` state
-   (closed / bar / player), `activeGraphSlug` derived from the route.
+5. ~~**Rooms + the background state machine.**~~ Mostly done 2026-12-08 (see
+   Done). Left, in ROADMAP §1: rooms contributing their own prompt commands,
+   the OS hosting other rooms' windows through the contract, and the ratchet
+   list in the lint boundary.
 6. **The prompt as companion, part 2.** `ask <word>` (what the garden says
    about it, as snippets from the search index), `trail pdf` (this visit's
    pages as one typeset PDF, a keepsake), and the new **boot**: a clean,
@@ -126,6 +123,12 @@ ready the material is.
   starts there, so essays can cite a bar); listening mode (the background
   follows the audio: bass tightens the flock, transients bring lightning,
   the rivers quicken).
+  Proposed 2026-12-08, not yet built: wear (much-played records gain scuffs
+  and a faded label); the run-out groove looping when a side ends with
+  repeat off; mixtapes (save the queue as a named tape with a hand-lettered
+  J-card, shareable as `?tape=`); a ♪ in the margin of any note that mentions
+  the playing track; spin the record backwards two full turns for a hidden
+  message.
 - **Page transitions** with the View Transitions API: a link's title glides
   into the next page's heading; cards open into notes.
 - **Footnote threads.** When a sidenote is highlighted, a hairline draws from
@@ -179,6 +182,39 @@ ready the material is.
   or belong in the arcade.)
 
 ## Done
+
+- The turntable as an instrument (2026-12-08). A deck strip under the
+  transport: 33 / 45, a ±8% pitch fader (speed and pitch together, as on
+  vinyl), `fx` (a log-swept high-pass and low-pass and a reverb send) and
+  `dust` (surface noise, older pressings louder; off by default). Pausing
+  lets the platter coast to a stop and play spins it back up. Tap the
+  grooves to drop the needle there (with a thump), tap the label to play or
+  pause. A tone arm swings on at play and tracks inward through the side.
+  The grooves are drawn from the track's own loudness, so quiet passages
+  show as pale bands, and the label's ring takes its colour from the cover.
+  The background moves to the music (every mode brightens on the kick; the
+  murmuration surges), and glorp, dropping by mid-song, dances in time and
+  talks about the record. Prompt: `pitch`, `rpm`, `fx`, `dust`, `bg beat`.
+
+- Music, session 3 (2026-12-08). The scratch engine keeps one worklet for
+  the whole visit and loads each track into it once: every scratch used to
+  copy the whole decoded song (~100 MB) into a fresh node that was never
+  stopped, so scratching got slower the more you did it. Hand speed is
+  sampled per frame over the last 40 ms, so holding the record still stops
+  it (it used to keep playing at the last speed); a touch gesture the
+  browser takes over ends the scratch (the deck used to stay silent); on
+  release the platter spins back up and the `<audio>` element takes over at
+  the same point with no gap. The desktop player drags out of the dock to
+  float anywhere and drops back at the right edge. "Its own window" opens
+  the music room at `music.subsurfaces.net` with the same record and place,
+  and it keeps playing after the garden's tab is closed.
+- Rooms and the state machines, session 5 (2026-12-08). `src/rooms/index.ts`
+  declares each room (`defineRoom`: note, host, shell, page backgrounds);
+  shells and subdomains come from it, and an ESLint boundary keeps core from
+  importing a room statically. The background is `bgEnabled` + the reader's
+  `bgMode`, with the drawn mode derived (`effectiveBgMode`); music is one
+  `music` state plus `musicPlace`; `activeGraphSlug` is derived from the
+  route (set once, by the router) and the panel stack.
 
 - The desk at `/write` (2026-11-11): daily notes written in the browser,
   drafts in D1, committed to master in one commit; `jot` from the prompt.

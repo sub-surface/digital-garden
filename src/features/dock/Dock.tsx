@@ -38,8 +38,10 @@ export function Dock() {
 
   const chatAvailable = shell !== "chat"
   // The turntable docks on the garden's desktop; phones keep it floating
-  // above the bar. MusicPlayer portals itself into #dock-music.
-  const musicAvailable = shell === "main" && !isPhone
+  // above the bar, and a reader can drag it out to float (then the tab goes).
+  // MusicPlayer portals itself into #dock-music.
+  const musicPlace = useStore((s) => s.musicPlace)
+  const musicAvailable = shell === "main" && !isPhone && musicPlace === "dock"
 
   // Push the page over by the dock's width (not on phones: there it covers).
   useEffect(() => {

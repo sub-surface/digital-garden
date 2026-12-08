@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react"
 import type { Track } from "@/types/content"
 import { musicAssetUrl } from "@/lib/musicAsset"
+import { currentShell } from "@/hooks/useShell"
 import {
   DEFAULT_MUSIC_EFFECTS,
   EQ_BANDS,
@@ -10,6 +11,99 @@ import {
   type MusicEffectsSettings,
 } from "./musicEffects"
 import { migrateQueue } from "./musicQueue"
+import { crackleLoop, reverbImpulse } from "./vinylSounds"
+import { setPlatterRate, spinDown, spinUp } from "@/lib/scratchEngine"
+import { registerMusicSource } from "@/lib/musicSignal"
+
+/** Records turn at 33⅓ or 45 rpm; the player only cares about the ratio. */
+export type Rpm = 33 | 45
+const RPM_RATIO: Record<Rpm, number> = { 33: 1, 45: 45 / (100 / 3) }
+/** The pitch fader's travel, as on a Technics deck: ±8%. */
+export const PITCH_RANGE = 0.08
+
+type Slot<T> = { current: T | null }
+
+/** Older pressings crackle more. */
+function crackleLevel(year: number | undefined): number {
+  const now = new Date().getFullYear()
+  return 0.45 + 0.4 * Math.min(1, Math.max(0, (now - (year ?? now)) / 8))
+}
+
+/**
+ * Reverb is a send off the effects bus. The convolver is built and wired in
+ * only while the send is up, and unwired a few seconds after it returns to
+ * zero (once the tail has died), so an unused reverb costs nothing.
+ */
+function applyReverb(
+  context: AudioContext,
+  slot: Slot<{ convolver: ConvolverNode; gain: GainNode; timer: number }>,
+  bus: AudioNode | null,
+  into: AudioNode | null,
+  amount: number,
+) {
+  if (!bus || !into) return
+  let verb = slot.current
+  if (amount > 0 && !verb) {
+    const convolver = context.createConvolver()
+    convolver.buffer = reverbImpulse(context)
+    const gain = context.createGain()
+    gain.gain.value = 0
+    bus.connect(convolver).connect(gain).connect(into)
+    verb = slot.current = { convolver, gain, timer: 0 }
+  }
+  if (!verb) return
+  window.clearTimeout(verb.timer)
+  verb.gain.gain.setTargetAtTime(amount * 0.85, context.currentTime, 0.05)
+  if (amount === 0) {
+    const done = verb
+    done.timer = window.setTimeout(() => {
+      if (slot.current !== done) return
+      try { bus.disconnect(done.convolver) } catch { /* gone */ }
+      done.convolver.disconnect()
+      done.gain.disconnect()
+      slot.current = null
+    }, 3_000)
+  }
+}
+
+/**
+ * Surface noise: a looping buffer straight into the master (it shouldn't feed
+ * the reverb or the visualiser), audible only while a record plays, stopped
+ * and unwired whenever it's silent.
+ */
+function applyCrackle(
+  context: AudioContext,
+  slot: Slot<{ source: AudioBufferSourceNode; gain: GainNode; timer: number }>,
+  master: AudioNode | null,
+  on: boolean,
+  level: number,
+) {
+  if (!master) return
+  let crackle = slot.current
+  if (on && !crackle) {
+    const source = context.createBufferSource()
+    source.buffer = crackleLoop(context)
+    source.loop = true
+    const gain = context.createGain()
+    gain.gain.value = 0
+    source.connect(gain).connect(master)
+    source.start()
+    crackle = slot.current = { source, gain, timer: 0 }
+  }
+  if (!crackle) return
+  window.clearTimeout(crackle.timer)
+  crackle.gain.gain.setTargetAtTime(on ? level : 0, context.currentTime, 0.08)
+  if (!on) {
+    const done = crackle
+    done.timer = window.setTimeout(() => {
+      if (slot.current !== done) return
+      done.source.stop()
+      done.source.disconnect()
+      done.gain.disconnect()
+      slot.current = null
+    }, 600)
+  }
+}
 
 type RepeatMode = "off" | "track" | "all"
 type DeckIndex = 0 | 1
@@ -51,6 +145,16 @@ interface MusicContextType {
   crossfadeSeconds: number
   setCrossfadeSeconds: (seconds: number) => void
   isCrossfading: boolean
+  /** The deck: pitch fader (−0.08..0.08) and 33/45. Together they set the playback rate. */
+  pitch: number
+  setPitch: (pitch: number) => void
+  rpm: Rpm
+  setRpm: (rpm: Rpm) => void
+  playbackRate: number
+  reverb: number
+  setReverb: (amount: number) => void
+  crackle: boolean
+  setCrackle: (on: boolean) => void
 }
 
 /**
@@ -98,6 +202,9 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [analyser, setAnalyser] = useState<AnalyserNode | null>(null)
   const [effectsInput, setEffectsInput] = useState<AudioNode | null>(null)
   const [isCrossfading, setIsCrossfading] = useState(false)
+  const [pitch, setPitchState] = useState(0)
+  const [rpm, setRpm] = useState<Rpm>(33)
+  const playbackRate = RPM_RATIO[rpm] * (1 + pitch)
 
   const audioRef = useRef<HTMLAudioElement | null>(null)
   const deckRefs = useRef<[HTMLAudioElement | null, HTMLAudioElement | null]>([null, null])
@@ -105,11 +212,15 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const audioContextRef = useRef<AudioContext | null>(null)
   const deckGainRefs = useRef<[GainNode | null, GainNode | null]>([null, null])
   const masterGainRef = useRef<GainNode | null>(null)
+  const analyserRef = useRef<AnalyserNode | null>(null)
   const dryGainRef = useRef<GainNode | null>(null)
   const wetGainRef = useRef<GainNode | null>(null)
   const highpassRef = useRef<BiquadFilterNode | null>(null)
   const lowpassRef = useRef<BiquadFilterNode | null>(null)
   const eqFilterRefs = useRef<BiquadFilterNode[]>([])
+  const fxBusRef = useRef<GainNode | null>(null)
+  const verbRef = useRef<{ convolver: ConvolverNode; gain: GainNode; timer: number } | null>(null)
+  const crackleRef = useRef<{ source: AudioBufferSourceNode; gain: GainNode; timer: number } | null>(null)
   const resumeTimeRef = useRef(0)
   const lastSaveRef = useRef(0)
   const transitionRef = useRef(0)
@@ -165,6 +276,8 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     eqFilterRefs.current.forEach((filter, index) => {
       filter.gain.setTargetAtTime(settings.eqGains[index], now, 0.02)
     })
+    applyReverb(context, verbRef, fxBusRef.current, analyserRef.current, settings.reverb)
+    applyCrackle(context, crackleRef, masterGainRef.current, settings.crackle && isPlayingRef.current, crackleLevel(tracksRef.current[currentTrackIndexRef.current]?.year))
   }, [])
 
   const initializeAudioGraph = useCallback(() => {
@@ -205,16 +318,32 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const masterGain = context.createGain()
     masterGain.gain.value = volumeRef.current
 
+    // mixBus → HPF → LPF ─┬─ dry ──────────┬→ fxBus → analyser → master → out
+    //                     └─ EQ bands → wet ┘     └→ (reverb, while it's up) → analyser
+    // The filters are performance controls and always in the chain (flat at
+    // 20 Hz / 20 kHz); the EQ switch bypasses only the five bands.
+    const fxBus = context.createGain()
     const sourceA = context.createMediaElementSource(deckA)
     const sourceB = context.createMediaElementSource(deckB)
     sourceA.connect(deckGainA).connect(mixBus)
     sourceB.connect(deckGainB).connect(mixBus)
-    mixBus.connect(dryGain).connect(analyserNode)
-    mixBus.connect(highpass)
-    let tail: AudioNode = highpass
+    mixBus.connect(highpass).connect(lowpass)
+    lowpass.connect(dryGain).connect(fxBus)
+    let tail: AudioNode = lowpass
     for (const filter of eqFilters) tail = tail.connect(filter)
-    tail.connect(lowpass).connect(wetGain).connect(analyserNode)
+    tail.connect(wetGain).connect(fxBus)
+    fxBus.connect(analyserNode)
     analyserNode.connect(masterGain).connect(context.destination)
+
+    // The beat: kick-drum energy, for the background and glorp (src/lib/musicSignal.ts).
+    // An analyser with no output still gets pulled; reading its time domain is cheap.
+    const beatFilter = context.createBiquadFilter()
+    beatFilter.type = "lowpass"
+    beatFilter.frequency.value = 150
+    const beatAnalyser = context.createAnalyser()
+    beatAnalyser.fftSize = 512
+    beatAnalyser.smoothingTimeConstant = 0
+    analyserNode.connect(beatFilter).connect(beatAnalyser)
 
     deckA.volume = 1
     deckB.volume = 1
@@ -226,6 +355,13 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     highpassRef.current = highpass
     lowpassRef.current = lowpass
     eqFilterRefs.current = eqFilters
+    fxBusRef.current = fxBus
+    analyserRef.current = analyserNode
+    registerMusicSource({
+      beat: beatAnalyser,
+      playing: () => isPlayingRef.current,
+      song: () => tracksRef.current[currentTrackIndexRef.current]?.title ?? null,
+    })
     setAnalyser(analyserNode)
     setEffectsInput(mixBus)
     applyEffectsToGraph(effectsRef.current)
@@ -475,6 +611,27 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const setCrossfadeSeconds = useCallback((crossfadeSeconds: number) => {
     setEffects((current) => normalizeMusicEffects({ ...current, crossfadeSeconds }))
   }, [])
+  const setReverb = useCallback((reverb: number) => {
+    setEffects((current) => normalizeMusicEffects({ ...current, reverb }))
+  }, [])
+  const setCrackle = useCallback((crackle: boolean) => {
+    setEffects((current) => ({ ...current, crackle }))
+  }, [])
+  const setPitch = useCallback((next: number) => {
+    setPitchState(Math.max(-PITCH_RANGE, Math.min(PITCH_RANGE, Number.isFinite(next) ? next : 0)))
+  }, [])
+
+  // The deck's speed: pitch moves with it, as on vinyl (no time-stretching).
+  // defaultPlaybackRate too, because load() resets playbackRate to it.
+  useEffect(() => {
+    setPlatterRate(playbackRate)
+    deckRefs.current.forEach((audio) => {
+      if (!audio) return
+      audio.preservesPitch = false
+      audio.defaultPlaybackRate = playbackRate
+      audio.playbackRate = playbackRate
+    })
+  }, [playbackRate])
 
   useEffect(() => {
     fetch("/music.json")
@@ -527,6 +684,25 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           console.warn("Failed to restore music session:", error)
         }
 
+        // The music room opened from the garden (MusicPlayer's "its own
+        // window"): carry on with the same record at the same place. Read
+        // once, then dropped from the address so a reload doesn't rewind.
+        let handoffPlay = false
+        if (currentShell() === "music") {
+          const params = new URLSearchParams(window.location.search)
+          const index = adjusted.findIndex((track) => track.slug === params.get("track"))
+          if (index >= 0) {
+            restoredTrackIndex = index
+            resumeTimeRef.current = Math.max(0, Number(params.get("t")) || 0)
+            handoffPlay = params.get("play") === "1"
+          }
+          if (params.has("track")) {
+            for (const key of ["track", "t", "play"]) params.delete(key)
+            const rest = params.toString()
+            window.history.replaceState(window.history.state, "", window.location.pathname + (rest ? `?${rest}` : ""))
+          }
+        }
+
         setTracks(adjusted)
         tracksRef.current = adjusted
         setCurrentTrackIndex(restoredTrackIndex)
@@ -537,6 +713,9 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           audio.volume = volumeRef.current
           audio.load()
         }
+        // Browsers may refuse to start sound in a window nobody has clicked
+        // yet; the play effect then falls back to paused, one press away.
+        if (handoffPlay) setIsPlaying(true)
       })
       .catch((error) => console.error("Failed to load music.json:", error))
 
@@ -580,17 +759,31 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     applyEffectsToGraph(effects)
   }, [applyEffectsToGraph, effects])
 
+  // Play and pause. Once the turntable has the record decoded (its player has
+  // been open), they're physical: the platter spins up to speed and coasts to
+  // a stop (src/lib/scratchEngine.ts). Otherwise, plain play and pause.
   useEffect(() => {
+    const audio = audioRef.current
+    const bus = effectsInput
+    const context = audioContextRef.current
     if (isPlaying) {
-      audioRef.current?.play().catch((error) => {
+      if (!audio) return
+      const plain = () => audio.play().catch((error) => {
         console.warn("Autoplay blocked or track failed:", error)
         setIsPlaying(false)
       })
+      if (audio.paused && bus && !isCrossfading) {
+        void spinUp(bus, audio, 1).then((spun) => { if (!spun) void plain() })
+      } else {
+        void plain()
+      }
     } else {
-      deckRefs.current.forEach((audio) => audio?.pause())
+      const spinning = !!audio && !!bus && !isCrossfading && spinDown(bus, audio, 1)
+      deckRefs.current.forEach((deck) => { if (deck && !(spinning && deck === audio)) deck.pause() })
       if (isCrossfading) cancelCrossfade()
     }
-  }, [cancelCrossfade, isCrossfading, isPlaying])
+    if (context) applyCrackle(context, crackleRef, masterGainRef.current, effectsRef.current.crackle && isPlaying, crackleLevel(tracksRef.current[currentTrackIndexRef.current]?.year))
+  }, [cancelCrossfade, isCrossfading, isPlaying, effectsInput])
 
   const currentTrack = tracks[currentTrackIndex] ?? null
 
@@ -782,7 +975,22 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     crossfadeSeconds: effects.crossfadeSeconds,
     setCrossfadeSeconds,
     isCrossfading,
+    pitch,
+    setPitch,
+    rpm,
+    setRpm,
+    playbackRate,
+    reverb: effects.reverb,
+    setReverb,
+    crackle: effects.crackle,
+    setCrackle,
   }), [
+    pitch,
+    rpm,
+    playbackRate,
+    setPitch,
+    setReverb,
+    setCrackle,
     analyser,
     audioRef,
     currentTrack,

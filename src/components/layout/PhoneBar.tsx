@@ -44,10 +44,10 @@ export function PhoneBar({ variant = "default" }: { variant?: "default" | "wiki"
   const cycleReaderScale = useStore((s) => s.cycleReaderScale)
   const toggleThemePanel = useStore((s) => s.toggleThemePanel)
   const isThemePanelOpen = useStore((s) => s.isThemePanelOpen)
-  const isMusicOpen = useStore((s) => s.isMusicOpen)
-  const toggleMusic = useStore((s) => s.toggleMusic)
-  const isMusicExpanded = useStore((s) => s.isMusicExpanded)
-  const setIsMusicExpanded = useStore((s) => s.setIsMusicExpanded)
+  const music = useStore((s) => s.music)
+  const setMusic = useStore((s) => s.setMusic)
+  const isMusicOpen = music !== "closed"
+  const isMusicExpanded = music === "player"
   const clearStack = useStore((s) => s.clearStack)
 
   const [sheetOpen, setSheetOpen] = useState(false)
@@ -182,7 +182,7 @@ export function PhoneBar({ variant = "default" }: { variant?: "default" | "wiki"
                 </button>
                 <button
                   className={styles.track}
-                  onClick={() => setIsMusicExpanded(!isMusicExpanded)}
+                  onClick={() => setMusic(isMusicExpanded ? "bar" : "player")}
                   aria-expanded={isMusicExpanded}
                   aria-label={`${currentTrack!.title}: open the turntable`}
                 >
@@ -202,8 +202,7 @@ export function PhoneBar({ variant = "default" }: { variant?: "default" | "wiki"
                 <button
                   className={styles.icon}
                   onClick={() => {
-                    if (isMusicOpen) setIsMusicExpanded(false)
-                    toggleMusic()
+                    setMusic(isMusicOpen ? "closed" : "bar")
                   }}
                   data-active={isMusicOpen || undefined}
                   aria-pressed={isMusicOpen}

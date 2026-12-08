@@ -35,7 +35,7 @@ export const LazyThemePanel = lazyOverlay(
   () => import("./ThemePanel").then((m) => m.ThemePanel),
 )
 export const LazyMusicPlayer = lazyOverlay(
-  (s) => s.isMusicExpanded,
+  (s) => s.music === "player",
   () => import("@/components/ui/music/MusicPlayer").then((m) => m.MusicPlayer),
 )
 export const LazyDock = lazyOverlay(

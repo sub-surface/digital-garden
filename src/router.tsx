@@ -8,9 +8,10 @@ import {
 import { AppShell } from "@/components/layout/AppShell"
 import { NoteRenderer } from "@/components/ui/reader/NoteRenderer"
 import { NotFound } from "@/components/ui/NotFound"
-import { useEffect, lazy, Suspense } from "react"
+import { lazy, Suspense } from "react"
 import { useStore } from "@/store"
-import { useShell } from "@/hooks/useShell"
+import { currentShell, useShell } from "@/hooks/useShell"
+import { slugFromPathname } from "@/lib/slug"
 import { TagPage } from "@/components/ui/reader/TagPage"
 import { FolderPage } from "@/components/ui/reader/FolderPage"
 import { RecentPage } from "@/components/ui/reader/RecentPage"
@@ -45,10 +46,6 @@ const graphRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/graph",
   component: function GraphRoute() {
-    const setActiveGraphSlug = useStore((s) => s.setActiveGraphSlug)
-    useEffect(() => {
-      setActiveGraphSlug("graph")
-    }, [setActiveGraphSlug])
 
     return (
       <article className="game-layout">
@@ -234,11 +231,6 @@ const noteRoute = createRoute({
     const rawSlug = (params as Record<string, string>)["_splat"] || "index"
     const slug = rawSlug === "index" && shell === "wiki" ? "wiki" : rawSlug
 
-    const setActiveGraphSlug = useStore((s) => s.setActiveGraphSlug)
-    useEffect(() => {
-      setActiveGraphSlug(slug)
-    }, [slug, setActiveGraphSlug])
-
     if (shell === "chat") {
       return <Suspense fallback={null}><ChatPage /></Suspense>
     }
@@ -278,6 +270,22 @@ export const router = createRouter({
   routeTree,
   defaultNotFoundComponent: NotFound,
 })
+
+/**
+ * The route is the one source of the store's `routeSlug` (and through it the
+ * derived `activeGraphSlug`): set here, once per resolved navigation, rather
+ * than by an effect in each route component.
+ */
+function routeSlugOf(pathname: string): string {
+  if (currentShell() === "wiki" && (pathname === "/" || pathname === "")) return "wiki"
+  return slugFromPathname(pathname)
+}
+const syncRouteSlug = () => {
+  const slug = routeSlugOf(router.state.location.pathname)
+  if (useStore.getState().routeSlug !== slug) useStore.getState().setRouteSlug(slug)
+}
+router.subscribe("onResolved", syncRouteSlug)
+syncRouteSlug()
 
 // Type registration
 declare module "@tanstack/react-router" {

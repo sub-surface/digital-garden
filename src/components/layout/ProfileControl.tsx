@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from "react"
+import { lazy, Suspense, useEffect, useRef, useState } from "react"
 import { useNavigate } from "@tanstack/react-router"
 import { useAuth } from "@/hooks/useAuth"
 import { useShell } from "@/hooks/useShell"
-import { WikiAuthModal } from "@/components/ui/wiki/WikiAuthModal"
+// The wiki's sign-in modal, fetched the first time someone asks to sign in.
+const WikiAuthModal = lazy(() => import("@/components/ui/wiki/WikiAuthModal").then((m) => ({ default: m.WikiAuthModal })))
 import styles from "./QuickControls.module.scss"
 
 export function ProfileControl() {
@@ -93,7 +94,9 @@ export function ProfileControl() {
       )}
 
       {showAuth && (
-        <WikiAuthModal onClose={() => setShowAuth(false)} defaultTab={authTab} />
+        <Suspense fallback={null}>
+          <WikiAuthModal onClose={() => setShowAuth(false)} defaultTab={authTab} />
+        </Suspense>
       )}
     </div>
   )

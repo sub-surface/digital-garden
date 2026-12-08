@@ -39,6 +39,10 @@ const context: TerminalContext = {
   music: {
     tracks: [], currentTrackIndex: 0, isPlaying: false, volume: 0,
     playTrack: noop, togglePlay: noop, nextTrack: noop, prevTrack: noop, setVolume: noop,
+    deck: {
+      pitch: 0, setPitch: noop, rpm: 33, setRpm: noop, highpassHz: 20, setHighpassHz: noop,
+      lowpassHz: 20_000, setLowpassHz: noop, reverb: 0, setReverb: noop, crackle: false, setCrackle: noop,
+    },
   },
 }
 assert.deepEqual(help.complete?.(context, ""), commandNames("dock"), "help argument completion must use every command name on the surface")

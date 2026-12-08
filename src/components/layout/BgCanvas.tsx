@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react"
-import { useStore } from "@/store"
+import { effectiveBgMode, useStore } from "@/store"
+import { samplePulse } from "@/lib/musicSignal"
 import { PHONE_BREAKPOINT } from "@/config/breakpoints"
 import { loadGraphData } from "@/lib/content-loader"
 import type {
@@ -106,8 +107,10 @@ const ALPHA_EPS = 0.0005
 
 export function BgCanvas() {
   const canvasRef = useRef<HTMLCanvasElement>(null)
-  const bgMode = useStore((s) => s.bgMode)
-  const bgStyle = useStore((s) => s.bgStyle)
+  // What is drawn is derived: a page's own board (chess, HeXO, SIGIL's
+  // chamber; src/rooms) while you're on it, otherwise the reader's choice.
+  const bgMode = useStore(effectiveBgMode)
+  const bgEnabled = useStore((s) => s.bgEnabled)
   const bgOpacity = useStore((s) => s.bgOpacity)
   const readerShowBg = useStore((s) => s.readerShowBg)
   const isReaderMode = useStore((s) => s.isReaderMode)
@@ -138,52 +141,18 @@ export function BgCanvas() {
     scale: 1,
     epoch: 0,
     slug: "",
+    pulse: 0,
   })
 
   // Read config through a ref: ThemePanel sliders produce a new config object
   // per tick, and having it as an effect dependency tore down and rebuilt the
   // whole loop (graph mode also refetched and reshuffled its nodes).
   const configRef = useRef(config)
+  const bgBeat = useStore((s) => s.bgBeat)
+  const beatRef = useRef(bgBeat)
+  beatRef.current = bgBeat
   // Repaints the still frame when the loop is off (reduced motion / bg off).
   const redrawStillRef = useRef<(() => void) | null>(null)
-
-  // True when chamber was auto-selected by the sigil page
-  const autoChamberRef = useRef(false)
-
-  // Automatically switch to the matching board background on game pages
-  useEffect(() => {
-    const slug = activeSlug.toLowerCase()
-    const currentMode = useStore.getState().bgMode
-    const gameMode =
-      slug === "chess"
-        ? "chess"
-        : slug === "hexo"
-        ? "hexo"
-        : slug === "sigil" || slug === "collider"
-        ? "chamber"
-        : null
-    if (gameMode) {
-      if (currentMode !== gameMode) {
-        if (gameMode === "chamber") {
-          autoChamberRef.current = true
-          useStore.setState({ bgMode: "chamber" })
-        } else {
-          useStore.getState().setBgMode(gameMode)
-        }
-      }
-    } else {
-      // Revert if we were in a game-board mode because of the slug
-      if (
-        currentMode === "chess" ||
-        currentMode === "hexo" ||
-        (currentMode === "chamber" && autoChamberRef.current)
-      ) {
-        autoChamberRef.current = false
-        const lastMode = useStore.getState().lastBgMode
-        useStore.getState().setBgMode(lastMode)
-      }
-    }
-  }, [activeSlug])
 
   // The typographic modes draw from the note being read.
   useEffect(() => {
@@ -309,7 +278,7 @@ export function BgCanvas() {
     // Draw a single frame of current mode
     const draw = () => {
       const state = stateRef.current
-      if (bgStyle === "off") {
+      if (!bgEnabled) {
         ctx.clearRect(0, 0, state.w, state.h)
         return
       }
@@ -321,8 +290,8 @@ export function BgCanvas() {
 
     // Honour prefers-reduced-motion: paint one static frame, run no loop
     const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
-    // bgStyle "off" also runs no loop (previously a 144 FPS clearRect loop).
-    if (reduceMotion || bgStyle === "off") {
+    // Background off also runs no loop (previously a 144 FPS clearRect loop).
+    if (reduceMotion || !bgEnabled) {
       stateRef.current.readerAlpha = stateRef.current.readerTarget
       draw()
       // The loop is off, so a resize (which clears the canvas) must repaint the still.
@@ -401,8 +370,23 @@ export function BgCanvas() {
         }
         sMx = state.mx; sMy = state.my; sAlpha = state.readerAlpha
         sW = state.w; sH = state.h; sDrawn = true
+        draw()
+        return
       }
-      draw()
+
+      // Moving to the music: every mode brightens a touch on each kick (its
+      // alphas already scale with readerAlpha, so lifting that for this one
+      // draw reaches them all), and any mode may read state.pulse for more
+      // (murmuration surges). Static boards stay still.
+      state.pulse = beatRef.current ? samplePulse(timestamp) : 0
+      if (state.pulse > 0.01) {
+        const base = state.readerAlpha
+        state.readerAlpha = base * (1 + 0.28 * state.pulse)
+        draw()
+        state.readerAlpha = base
+      } else {
+        draw()
+      }
     }
 
     // Pause the loop entirely when the tab is hidden
@@ -433,7 +417,7 @@ export function BgCanvas() {
       document.removeEventListener("visibilitychange", onVisibility)
       stop()
     }
-  }, [bgMode, bgStyle])
+  }, [bgMode, bgEnabled])
 
   return (
     <canvas

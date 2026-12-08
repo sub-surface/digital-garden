@@ -91,6 +91,21 @@ export interface TerminalContext {
     nextTrack: () => void
     prevTrack: () => void
     setVolume: (v: number) => void
+    /** The turntable's deck: speed, filters, reverb, dust (MusicContext). */
+    deck: {
+      pitch: number
+      setPitch: (p: number) => void
+      rpm: 33 | 45
+      setRpm: (r: 33 | 45) => void
+      highpassHz: number
+      setHighpassHz: (hz: number) => void
+      lowpassHz: number
+      setLowpassHz: (hz: number) => void
+      reverb: number
+      setReverb: (amount: number) => void
+      crackle: boolean
+      setCrackle: (on: boolean) => void
+    }
   }
 }
 

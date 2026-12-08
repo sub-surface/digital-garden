@@ -7,7 +7,8 @@
  * `keys` is the display form (what `keys` in the prompt shows). `shell` narrows a
  * binding to specific shells; omit for "all shells".
  */
-export type Shell = "main" | "wiki" | "chat" | "os"
+import type { Shell } from "@/hooks/useShell"
+export type { Shell }
 
 export interface Hotkey {
   /** Lowercased KeyboardEvent.key this binding matches (handler-side). */

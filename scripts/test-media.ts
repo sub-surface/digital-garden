@@ -9,8 +9,12 @@ import { videoEmbedFromUrl, VIDEO_FRAME_HOSTS } from "../src/lib/videoEmbed"
 import { parseMarkdown } from "../src/lib/markdown"
 import {
   DEFAULT_MUSIC_EFFECTS,
+  HIGHPASS_RANGE,
+  LOWPASS_RANGE,
   equalPowerCurves,
+  freqFromSlider,
   normalizeMusicEffects,
+  sliderFromFreq,
 } from "../src/components/ui/music/musicEffects"
 
 const r2 = "https://pub-1c8f47f651264c60ac3e99705b46795e.r2.dev"
@@ -25,13 +29,21 @@ assert.deepEqual(normalizeMusicEffects({
   highpassHz: 5_000,
   lowpassHz: 100,
   crossfadeSeconds: 99,
+  reverb: 7,
+  crackle: "yes",
 }), {
   eqEnabled: true,
   eqGains: [12, -12, 2, 0, 4],
-  highpassHz: 2_000,
-  lowpassHz: 2_000,
+  highpassHz: 4_000,
+  lowpassHz: 150,
   crossfadeSeconds: 8,
+  reverb: 1,
+  crackle: false,
 })
+// The deck's filter sliders are logarithmic and round-trip at the ends.
+assert.equal(freqFromSlider(0, HIGHPASS_RANGE), 20)
+assert.equal(freqFromSlider(1, LOWPASS_RANGE), 20_000)
+assert(Math.abs(sliderFromFreq(freqFromSlider(0.5, LOWPASS_RANGE), LOWPASS_RANGE) - 0.5) < 0.01)
 const curves = equalPowerCurves(5)
 assert.equal(curves.fadeIn[0], 0)
 assert(Math.abs(curves.fadeIn[4] - 1) < 1e-6)

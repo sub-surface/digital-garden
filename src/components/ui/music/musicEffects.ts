@@ -11,10 +11,19 @@ export type EqGains = [number, number, number, number, number]
 export interface MusicEffectsSettings {
   eqEnabled: boolean
   eqGains: EqGains
+  /** Performance filters: always in the chain (the EQ switch bypasses only the bands). */
   highpassHz: number
   lowpassHz: number
   crossfadeSeconds: number
+  /** Reverb send, 0..1. At 0 the convolver isn't connected at all. */
+  reverb: number
+  /** Record-surface noise while playing (off by default). */
+  crackle: boolean
 }
+
+/** Filter ranges: wide enough for a DJ-style sweep. */
+export const HIGHPASS_RANGE = [20, 4_000] as const
+export const LOWPASS_RANGE = [150, 20_000] as const
 
 export const DEFAULT_MUSIC_EFFECTS: MusicEffectsSettings = {
   eqEnabled: false,
@@ -22,6 +31,8 @@ export const DEFAULT_MUSIC_EFFECTS: MusicEffectsSettings = {
   highpassHz: 20,
   lowpassHz: 20_000,
   crossfadeSeconds: 0,
+  reverb: 0,
+  crackle: false,
 }
 
 export const EQ_PRESETS: Record<string, EqGains> = {
@@ -51,9 +62,11 @@ export function normalizeMusicEffects(value: unknown): MusicEffectsSettings {
     eqGains: EQ_BANDS.map((_, index) =>
       clamp(finiteNumber(gains[index], 0), -12, 12),
     ) as unknown as EqGains,
-    highpassHz: clamp(finiteNumber(candidate.highpassHz, 20), 20, 2_000),
-    lowpassHz: clamp(finiteNumber(candidate.lowpassHz, 20_000), 2_000, 20_000),
+    highpassHz: clamp(finiteNumber(candidate.highpassHz, 20), ...HIGHPASS_RANGE),
+    lowpassHz: clamp(finiteNumber(candidate.lowpassHz, 20_000), ...LOWPASS_RANGE),
     crossfadeSeconds: clamp(finiteNumber(candidate.crossfadeSeconds, 0), 0, 8),
+    reverb: clamp(finiteNumber(candidate.reverb, 0), 0, 1),
+    crackle: candidate.crackle === true,
   }
 }
 
@@ -68,4 +81,15 @@ export function equalPowerCurves(points = 64): { fadeIn: Float32Array; fadeOut: 
     fadeOut[index] = Math.cos(position * Math.PI / 2)
   }
   return { fadeIn, fadeOut }
+}
+
+/** A slider position (0..1) ↔ a frequency, logarithmically: equal travel per octave. */
+export function freqFromSlider(x: number, [lo, hi]: readonly [number, number]): number {
+  return Math.round(lo * Math.pow(hi / lo, Math.min(1, Math.max(0, x))))
+}
+export function sliderFromFreq(hz: number, [lo, hi]: readonly [number, number]): number {
+  return Math.log(Math.min(hi, Math.max(lo, hz)) / lo) / Math.log(hi / lo)
+}
+export function formatHz(hz: number): string {
+  return hz >= 1_000 ? `${(hz / 1_000).toFixed(hz >= 10_000 ? 0 : 1)}k` : `${hz}`
 }

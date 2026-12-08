@@ -9,7 +9,7 @@
 
 import { create } from "zustand"
 import { persist } from "zustand/middleware"
-import type { BgMode } from "@/store"
+import type { AmbientMode } from "@/store"
 import { playOSSound, type OSSound } from "./osSounds"
 import {
   isMediaSkin,
@@ -32,7 +32,7 @@ const OS_MEDIA_PERSIST_VERSION = 2
 // ---------------------------------------------------------------------------
 
 export type BootSequence = "off" | "post" | "full"
-export type ScreenSaverMode = "constellation" | BgMode
+export type ScreenSaverMode = "constellation" | AmbientMode
 export type OSWidgetId = "clock" | "calendar" | "weather" | "feeds"
 export interface OSCustomFeed { id: string; title: string; url: string }
 

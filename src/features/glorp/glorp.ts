@@ -199,6 +199,18 @@ export function pickFrom<T>(arr: readonly T[]): T {
 }
 
 
+/** What glorp says when it drops by mid-song. */
+export function listeningQuip(song: string): string {
+  return pickFrom([
+    `ooh, “${song}”. wibble.`,
+    `“${song}”! my antennae are tapping.`,
+    `is this “${song}”? turn it up, I'm only small.`,
+    "this one goes ◇ ◆ ◇ ◆",
+    "* rhythmic alien noises *",
+    `I can feel “${song}” in my ◆ ◆`,
+  ])
+}
+
 /** Things glorp might say about right now: the hour, the season, the music, the page. */
 export function contextualQuip(ctx: {
   date?: Date

@@ -124,6 +124,12 @@ export interface BgState {
   epoch: number
   /** The note being read (the typographic modes draw from it). */
   slug: string
+  /**
+   * The music's beat envelope, 0..1 (src/lib/musicSignal.ts): leaps to 1 on a
+   * kick, decays over ~150 ms; 0 when nothing plays or "Moves to the music" is
+   * off. An input like the cursor: any mode may read it.
+   */
+  pulse: number
 }
 
 // Newer modes keep their own scratch state in a module-level WeakMap keyed on

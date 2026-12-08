@@ -1,6 +1,6 @@
 import { Outlet, useLocation } from "@tanstack/react-router"
 import { LazyThemePanel, LazyMusicPlayer } from "./lazyOverlay"
-import { useEffect, Suspense, lazy } from "react"
+import { useEffect, Suspense, lazy, type ComponentType, type LazyExoticComponent } from "react"
 import { useStore } from "@/store"
 import { PanelStack } from "@/components/panel/PanelStack"
 import { usePanelClick } from "@/components/panel/usePanelClick"
@@ -10,9 +10,15 @@ import { useDynamicFavicon } from "@/hooks/useDynamicFavicon"
 import { usePhoneViewport } from "@/hooks/usePhoneViewport"
 import { useScrollManager } from "@/hooks/useScrollManager"
 import { slugFromPathname } from "@/lib/slug"
-const WikiShell = lazy(() => import("./WikiShell").then(m => ({ default: m.WikiShell })))
-const ChatShell = lazy(() => import("./ChatShell").then(m => ({ default: m.ChatShell })))
-const OSShell = lazy(() => import("@/features/os/OSShell").then(m => ({ default: m.OSShell })))
+import { HOST_ROOMS } from "@/rooms"
+
+// A room with a subdomain of its own renders its shell there (src/rooms).
+const ROOM_SHELLS = new Map<string, { Shell: LazyExoticComponent<ComponentType>; overlays: boolean }>(
+  HOST_ROOMS.map((room) => [
+    room.id,
+    { Shell: lazy(() => room.shell().then((Shell) => ({ default: Shell }))), overlays: "overlays" in room && room.overlays },
+  ]),
+)
 import { TerminalTitle } from "./TerminalTitle"
 import { PhoneBar } from "./PhoneBar"
 import { BgCanvas } from "./BgCanvas"
@@ -93,9 +99,16 @@ export function AppShell() {
   useDynamicFavicon()
   const isMobile = usePhoneViewport() // hooks before shell branch (React rules)
 
-  if (shell === "wiki") return <Suspense fallback={null}><WikiShell /><GlobalOverlays /><CookieConsent /></Suspense>
-  if (shell === "chat") return <Suspense fallback={null}><ChatShell /><CookieConsent /></Suspense>
-  if (shell === "os") return <Suspense fallback={null}><OSShell /><GlobalOverlays /><CookieConsent /></Suspense>
+  const room = shell === "main" ? null : ROOM_SHELLS.get(shell)
+  if (room) {
+    return (
+      <Suspense fallback={null}>
+        <room.Shell />
+        {room.overlays && <GlobalOverlays />}
+        <CookieConsent />
+      </Suspense>
+    )
+  }
 
   const showFloatingGraph = !isMobile
   const isWikiRoute =

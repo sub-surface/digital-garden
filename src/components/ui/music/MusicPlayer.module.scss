@@ -71,6 +71,35 @@
     // the cover's width → aspect-ratio height → scrollbar loop (the oscillation).
     scrollbar-gutter: stable;
   }
+
+  // Desktop, dragged out of the dock: the card floats where it was left
+  // (left/top come inline from the store).
+  &.floating {
+    right: auto;
+    width: 240px;
+    max-height: calc(100dvh - 16px);
+    overflow-y: auto;
+    scrollbar-gutter: stable;
+  }
+
+  // The music room (music.subsurfaces.net): the page is the turntable.
+  &.standalone {
+    position: relative;
+    top: auto;
+    right: auto;
+    width: min(340px, 100%);
+    margin: 0 auto;
+    box-sizing: border-box;
+    animation: none;
+    z-index: auto;
+  }
+}
+
+.header[data-draggable] {
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  &:active { cursor: grabbing; }
 }
 
 @keyframes fadeIn {
@@ -341,16 +370,33 @@
   }
 }
 
+// Once the platter has decoded the track, its grooves are drawn from the
+// music itself (record.ts drawGrooves) and the generic rings step aside.
+.disc[data-grooved] {
+  background: radial-gradient(circle at center, #1c1c1f 0%, #0a0a0c 70%, #050506 100%);
+}
+
+.grooves {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  pointer-events: none;
+}
+
+// The label's paper ring takes its ink from the cover (record.ts labelInk).
 .label {
+  position: relative;
   width: 54%;
   height: 54%;
   border-radius: 50%;
   object-fit: cover;
   display: block;
-  transition: box-shadow 0.2s ease;
+  transition: box-shadow 0.4s ease;
   box-shadow:
     0 0 0 1px rgba(0, 0, 0, 0.6),
-    0 0 0 4px var(--color-bg, #0a0a0a),
+    0 0 0 4px var(--label-ink, var(--color-bg, #0a0a0a)),
     0 0 0 5px rgba(255, 255, 255, 0.08);
 }
 
@@ -581,6 +627,170 @@ $thumb: 8px;
     background: rgba(255, 255, 255, 0.14);
     border-radius: 2px;
   }
+}
+
+// --- The tone arm (MusicPlayer ToneArm; geometry in record.ts) ---
+.arm {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 2;
+  pointer-events: none;
+  overflow: visible;
+  color: var(--color-text);
+}
+
+.armBody {
+  transform-origin: 91px 11px;
+  transition: transform 0.6s cubic-bezier(0.3, 0.7, 0.25, 1);
+
+  @media (prefers-reduced-motion: reduce) { transition: none; }
+}
+
+.armPlinth {
+  fill: color-mix(in srgb, var(--color-text) 6%, var(--color-bg, #0a0a0a));
+  stroke: color-mix(in srgb, currentColor 22%, transparent);
+  stroke-width: 0.4;
+}
+.armPivot {
+  fill: color-mix(in srgb, currentColor 35%, transparent);
+}
+.armTube {
+  stroke: color-mix(in srgb, currentColor 55%, transparent);
+  stroke-width: 1;
+  stroke-linecap: round;
+}
+.armWeight, .armHead {
+  fill: color-mix(in srgb, currentColor 40%, var(--color-bg, #0a0a0a));
+}
+.armStylus {
+  fill: var(--color-accent-base);
+}
+
+// --- The deck strip: 33/45, pitch, fx, dust (DeckStrip.tsx) ---
+.deck {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  font-family: var(--font-code);
+  font-size: 0.62rem;
+  color: color-mix(in srgb, var(--color-text) 60%, transparent);
+}
+
+.deckRow {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.rpm {
+  display: flex;
+}
+
+.deckBtn {
+  appearance: none;
+  background: none;
+  border: 0;
+  padding: 0.1rem 0.25rem;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  border-radius: 3px;
+  letter-spacing: 0.02em;
+
+  &:hover { color: var(--color-text); }
+  &[aria-pressed="true"], &[aria-expanded="true"] { color: var(--color-accent-base); }
+  &[data-lit]:not([aria-expanded="true"])::after {
+    content: "·";
+    margin-left: 1px;
+    color: var(--color-accent-base);
+  }
+  &:focus-visible { outline: 1px solid var(--color-accent-base); }
+}
+
+.pitch {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.deckValue {
+  min-width: 3.2ch;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+// A hairline track with a small square thumb; the pitch fader's centre is marked.
+.deckSlider {
+  --track: color-mix(in srgb, var(--color-text) 18%, transparent);
+  flex: 1;
+  min-width: 0;
+  height: 14px;
+  margin: 0;
+  padding: 0;
+  -webkit-appearance: none;
+  appearance: none;
+  background: linear-gradient(var(--track), var(--track)) center / 100% 2px no-repeat;
+  cursor: pointer;
+
+  &[data-centred] {
+    --tick: color-mix(in srgb, var(--color-text) 45%, transparent);
+    background:
+      linear-gradient(var(--tick), var(--tick)) center / 1px 8px no-repeat,
+      linear-gradient(var(--track), var(--track)) center / 100% 2px no-repeat;
+  }
+
+  &::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 7px;
+    height: 10px;
+    border-radius: 1px;
+    background: var(--color-text);
+    border: 0;
+  }
+  &::-moz-range-thumb {
+    width: 7px;
+    height: 10px;
+    border-radius: 1px;
+    background: var(--color-text);
+    border: 0;
+  }
+  &::-moz-range-track {
+    height: 2px;
+    background: color-mix(in srgb, var(--color-text) 16%, transparent);
+  }
+  &:focus-visible { outline: 1px solid var(--color-accent-base); outline-offset: 2px; }
+}
+
+.fx {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  padding: 0.15rem 0 0.1rem;
+}
+
+.fxRow {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.fxLabel {
+  width: 4.5ch;
+  white-space: nowrap;
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 .playlist {

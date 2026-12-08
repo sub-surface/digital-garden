@@ -59,4 +59,39 @@ export default [
       "react-hooks/exhaustive-deps": "warn",
     },
   },
+  {
+    // The rooms boundary (src/rooms/index.ts, docs/garden-reset.md §4). Core
+    // code never imports a room's directory statically: the way in is a loader
+    // in src/rooms or a `lazy(() => import(...))` (dynamic imports are not
+    // restricted). That keeps every room out of the garden's first chunk and
+    // lets a room change without touching the reader.
+    files: [
+      "src/store/**", "src/lib/**", "src/hooks/**", "src/config/**", "src/rooms/**",
+      "src/components/layout/**", "src/components/panel/**", "src/components/ui/reader/**",
+      "src/features/terminal/**", "src/features/dock/**", "src/features/ambience/**",
+      "src/features/glorp/**",
+    ],
+    ignores: [
+      // Room shells that live in layout/ for history's sake: each IS its room.
+      "src/components/layout/WikiShell.tsx",
+      "src/components/layout/ChatShell.tsx",
+      // Hosts, like the OS: the dock's philchat tab mounts the chat room.
+      "src/features/dock/DockChat.tsx",
+      // Ratchet (remove as they're fixed): the wiki infobox on chatter and
+      // philosopher notes renders on first paint, so it isn't lazy yet.
+      "src/components/ui/reader/NoteRenderer.tsx",
+    ],
+    rules: {
+      "no-restricted-imports": ["error", {
+        patterns: [{
+          group: [
+            "@/features/os", "@/features/os/*", "@/features/write", "@/features/write/*",
+            "@/components/ui/games/*", "@/components/ui/chat/*", "@/components/ui/wiki/*",
+            "**/ui/games/*", "**/ui/chat/*", "**/ui/wiki/*", "../games/*", "../chat/*", "../wiki/*",
+          ],
+          message: "Rooms are reached through src/rooms or lazy(() => import(...)), never a static import from core.",
+        }],
+      }],
+    },
+  },
 ]

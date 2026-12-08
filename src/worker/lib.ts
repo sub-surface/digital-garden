@@ -10,6 +10,7 @@ export const ALLOWED_ORIGINS = new Set([
   "https://wiki.subsurfaces.net",
   "https://chat.subsurfaces.net",
   "https://os.subsurfaces.net",
+  "https://music.subsurfaces.net",
   "http://localhost:5173",
   "http://localhost:8787",
 ])

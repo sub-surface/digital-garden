@@ -62,8 +62,8 @@ export function NoteBody({ slug: rawSlug, onLoad }: Props) {
         const idx = tracks.findIndex(t => t.title.toLowerCase() === trackName.toLowerCase())
         if (idx !== -1) {
           playTrack(idx)
-          const state = useStore.getState() as any
-          if (!state.isMusicOpen) state.toggleMusic()
+          const state = useStore.getState()
+          if (state.music === "closed") state.setMusic("bar")
         }
       }
     }

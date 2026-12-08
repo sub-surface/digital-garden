@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react"
-import { useStore, BG_MODES, BG_META, ROYGBIV_ACCENTS, READER_MEASURE_STEPS, READER_SCALE_STEPS, type BgMode } from "@/store"
+import { useStore, BG_MODES, BG_META, ROYGBIV_ACCENTS, READER_MEASURE_STEPS, READER_SCALE_STEPS, effectiveBgMode } from "@/store"
 import { SITE_DEFAULTS } from "@/config/site-defaults"
 import { useFocusTrap } from "@/hooks/useFocusTrap"
 import { BG_CONTROLS } from "./bgControls"
@@ -237,11 +237,13 @@ function ReadingSection() {
 function BackgroundSection() {
   const bgMode = useStore((s) => s.bgMode)
   const setBgMode = useStore((s) => s.setBgMode)
-  const bgStyle = useStore((s) => s.bgStyle)
-  const setBgStyle = useStore((s) => s.setBgStyle)
+  const visible = useStore((s) => s.bgEnabled)
+  const setBgEnabled = useStore((s) => s.setBgEnabled)
   const bgOpacity = useStore((s) => s.bgOpacity)
   const setBgOpacity = useStore((s) => s.setBgOpacity)
-  const visible = bgStyle !== "off"
+  const drawn = useStore(effectiveBgMode)
+  const bgBeat = useStore((s) => s.bgBeat)
+  const setBgBeat = useStore((s) => s.setBgBeat)
 
   return (
     <Section id="background" title="Background">
@@ -249,7 +251,13 @@ function BackgroundSection() {
         <span className={styles.rowLabel} title="B cycles the modes">
           Animated <kbd className={styles.kbd}>B</kbd>
         </span>
-        <Switch on={visible} onChange={(on) => setBgStyle(on ? "vectors" : "off")} label="Animated background" />
+        <Switch on={visible} onChange={setBgEnabled} label="Animated background" />
+      </div>
+      <div className={styles.row} data-disabled={!visible || undefined}>
+        <span className={styles.rowLabel} title="While music plays, the background brightens on each beat (and the flock surges)">
+          Moves to the music
+        </span>
+        <Switch on={bgBeat} onChange={setBgBeat} label="Background moves to the music" />
       </div>
       <div className={styles.row} data-disabled={!visible || undefined}>
         <span className={styles.rowLabel}>Intensity</span>
@@ -270,8 +278,8 @@ function BackgroundSection() {
             aria-checked={bgMode === m}
             className={styles.mode}
             onClick={() => {
-              setBgMode(m as BgMode)
-              if (!visible) setBgStyle("vectors")
+              setBgMode(m)
+              if (!visible) setBgEnabled(true)
             }}
             title={BG_META[m]?.desc}
           >
@@ -279,8 +287,12 @@ function BackgroundSection() {
           </button>
         ))}
       </div>
-      <p className={styles.note}>{BG_META[bgMode]?.desc ?? "A page-scoped board."}</p>
-      <Tuning mode={bgMode} />
+      <p className={styles.note}>
+        {drawn === bgMode
+          ? BG_META[bgMode]?.desc
+          : `This page draws its own background (${BG_META[drawn]?.label ?? drawn}); ${BG_META[bgMode]?.label ?? bgMode} returns when you leave.`}
+      </p>
+      <Tuning mode={drawn} />
     </Section>
   )
 }
@@ -410,7 +422,7 @@ function Footer() {
     s.setTheme("dark")
     s.setAccentBase(DEFAULT_ACCENT)
     s.setBgMode("murmuration")
-    s.setBgStyle("vectors")
+    s.setBgEnabled(true)
     s.setBgOpacity(1)
     s.updateConfig((c) => {
       c.backgrounds = structuredClone(SITE_DEFAULTS.backgrounds) as typeof c.backgrounds
