@@ -27,7 +27,9 @@
  */
 
 export const DESK_SLUG = "desk"
-export const DESK_REPO_PATH = "content/desk.md"
+/** Where the desk lives, relative to content/ (a fixed path, so reading it needs no content index). */
+export const DESK_CONTENT_PATH = "desk.md"
+export const DESK_REPO_PATH = `content/${DESK_CONTENT_PATH}`
 /** Plenty for a handful of shelves; the Worker refuses anything larger. */
 export const DESK_MAX_SOURCE = 20_000
 
