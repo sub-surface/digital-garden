@@ -116,6 +116,14 @@ export interface CommandHelp {
 
 export type CommandGroup = "system" | "site" | "content" | "music" | "people" | "toys" | "programs"
 
+/**
+ * A command a room contributes (src/rooms): everything the prompt needs to
+ * list and complete it, with `run` loaded on first use.
+ */
+export interface RoomCommand extends Omit<TerminalCommand, "run"> {
+  run: () => Promise<TerminalCommand["run"]>
+}
+
 export interface TerminalCommand {
   name: string
   aliases?: string[]

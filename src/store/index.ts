@@ -205,6 +205,12 @@ interface GardenStore {
   toggleDock: (tab: DockTab) => void
   dockWidth: number
   setDockWidth: (width: number) => void
+  /**
+   * The owner's staged desk edits (`desk reading …` in the prompt), published
+   * together by `desk publish`: `base` is master's desk when editing began.
+   */
+  deskDraft: { base: string; source: string; changes: string[] } | null
+  setDeskDraft: (draft: { base: string; source: string; changes: string[] } | null) => void
   /** Prompt history, newest last (persisted, capped). */
   promptHistory: string[]
   pushPromptHistory: (line: string) => void
@@ -315,7 +321,7 @@ const PERSISTED_KEYS = [
   "chessBot", "chatDensity", "chatFontScale", "bgOpacity",
   "bgMode", "bgEnabled", "bgBeat", "readerShowBg", "settingsCollapsed",
   "seasonal", "skyLight", "liveWeather", "glorpVisits",
-  "musicPlace", "musicFloatPos",
+  "musicPlace", "musicFloatPos", "deskDraft",
 ] as const
 
 /** The background actually drawn: the page's own board, else the reader's choice. */
@@ -458,6 +464,8 @@ export const useStore = create<GardenStore>()(
         }),
       dockWidth: legacy("sidechat-width", (v) => Math.max(300, parseInt(v, 10) || 380), 380),
       setDockWidth: (dockWidth) => set({ dockWidth }),
+      deskDraft: null,
+      setDeskDraft: (deskDraft) => set({ deskDraft }),
       promptHistory: [],
       pushPromptHistory: (line) =>
         set((s) => {

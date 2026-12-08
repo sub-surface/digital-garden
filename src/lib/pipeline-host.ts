@@ -33,3 +33,15 @@ export function pipelineHost(): PipelineHost {
   }
   return current
 }
+
+/**
+ * The raw source of a note by slug, through its content-index `contentPath`.
+ * Slugs are not paths: spaces become hyphens (`Double Bind.md` → `Double-Bind`),
+ * and the Linux build is case-sensitive, so joining a slug onto content/
+ * missed every note whose filename had a space.
+ */
+export function noteSourceBySlug(slug: string): string | null {
+  const host = pipelineHost()
+  const contentPath = host.manifest<Record<string, { contentPath?: string }>>("content-index.json", {})[slug]?.contentPath
+  return contentPath ? host.noteSource(contentPath) : null
+}

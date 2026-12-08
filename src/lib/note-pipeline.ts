@@ -32,6 +32,8 @@ import { rehypeImagePaths } from "./rehype-image-paths"
 import { rehypeNoteSafety } from "./rehype-note-safety"
 import { ISLAND_NAMES } from "../components/mdx/island-names"
 import { visit } from "unist-util-visit"
+import { noteSourceBySlug } from "./pipeline-host"
+import { DESK_SLUG, expandDesk } from "./desk-source"
 
 /**
  * Tag links internal/external (formerly the MDX `a` override, which needed
@@ -118,6 +120,7 @@ function buildProcessor() {
 
 export async function renderNoteHtml(source: string): Promise<RenderedNote> {
   processor ??= buildProcessor()
-  const file = await processor.process(source)
+  // `<Desk />` is the desk's markdown, inlined before parsing (desk-source.ts).
+  const file = await processor.process(expandDesk(source, () => noteSourceBySlug(DESK_SLUG)))
   return { html: String(file), errors: (file.data.islandErrors as string[] | undefined) ?? [] }
 }

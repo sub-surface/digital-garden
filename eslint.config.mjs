@@ -72,14 +72,8 @@ export default [
       "src/features/glorp/**",
     ],
     ignores: [
-      // Room shells that live in layout/ for history's sake: each IS its room.
-      "src/components/layout/WikiShell.tsx",
-      "src/components/layout/ChatShell.tsx",
-      // Hosts, like the OS: the dock's philchat tab mounts the chat room.
+      // A host, like the OS: the dock's philchat tab mounts the chat room.
       "src/features/dock/DockChat.tsx",
-      // Ratchet (remove as they're fixed): the wiki infobox on chatter and
-      // philosopher notes renders on first paint, so it isn't lazy yet.
-      "src/components/ui/reader/NoteRenderer.tsx",
     ],
     rules: {
       "no-restricted-imports": ["error", {

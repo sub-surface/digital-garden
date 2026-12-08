@@ -20,11 +20,11 @@ Conventions
       markup, island `data-*` and `VIDEO_FRAME_HOSTS` iframes; only with a corpus diff proving every
       rendered note is unchanged (garden-reset follow-ups).
 - [~] Rooms contract + lint boundary (`defineRoom`, `src/rooms/index.ts`), with the background/music
-      state machines: shipped 2026-12-08. Remaining: rooms contribute their own prompt commands
-      (today one registry in `src/features/terminal`); the OS hosts other rooms' windows through the
-      contract instead of importing chat/wiki/games in `apps.tsx`; per-room store slices; clear the
-      ratchet in `eslint.config.mjs` (NoteRenderer → WikiInfobox; move WikiShell/ChatShell into
-      their rooms).
+      state machines: shipped 2026-12-08. Also done 2026-12-08: rooms contribute prompt commands
+      (`commands`, run loaded on first use; the wiki's `edit`/`new`/`admin` moved there), the OS opens
+      wiki and chat windows through `roomWindows()`, and the lint ratchet is cleared (WikiInfobox moved
+      to reader/, WikiShell/ChatShell into their rooms). Remaining: per-room store slices; the OS's
+      static `ProgramHostProvider` import from games.
 - [ ] Sweep (phase 8): `activeOverlay`, `GameCabinet` owning zen (HeXO, Collider, SIGIL, Snake and Life
       still carry their own), dependency cuts.
 

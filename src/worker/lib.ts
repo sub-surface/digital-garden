@@ -90,6 +90,21 @@ export async function verifyTurnstile(env: Env, token: unknown, request: Request
 /** The content repository wiki submissions/edits open PRs against. */
 export const CONTENT_REPO = "/repos/sub-surface/digital-garden"
 
+/** Bytes → base64, chunked so a large image doesn't overflow the call stack. */
+export function bytesBase64(bytes: Uint8Array): string {
+  let bin = ""
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+  return btoa(bin)
+}
+
+/** GitHub's base64 file content (line-wrapped) → UTF-8 text. */
+export function base64Utf8(b64: string): string {
+  const bin = atob(b64.replace(/\s+/g, ""))
+  const bytes = new Uint8Array(bin.length)
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+  return new TextDecoder().decode(bytes)
+}
+
 export function ghApi(env: Env) {
   return (path: string, method: string, payload?: unknown) =>
     fetch(`https://api.github.com${path}`, {

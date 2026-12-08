@@ -1,7 +1,7 @@
 import type { Root, Text } from "mdast"
 import { visit } from "unist-util-visit"
 import { stripFrontmatter } from "./frontmatter"
-import { pipelineHost } from "./pipeline-host"
+import { noteSourceBySlug, pipelineHost } from "./pipeline-host"
 import { fromMarkdown } from "mdast-util-from-markdown"
 import { gfmFromMarkdown } from "mdast-util-gfm"
 import { gfm } from "micromark-extension-gfm"
@@ -47,18 +47,7 @@ export function isMissingTarget(rawTarget: string, map: Record<string, string>):
 const MEDIA_EXTS = /\.(png|jpe?g|gif|svg|webp|avif|mp4|webm|mp3|wav|pdf)$/i
 const WIKILINK_RE = /(!)?\[\[([^\[\]\|#\\]+)?(#[^\[\]\|#\\]+)?(\|[^\[\]#]*)?\]\]/g
 
-/**
- * Read the source of a resolved slug via its index `contentPath`. Slugs are
- * not paths: spaces become hyphens (`Double Bind.md` → `Double-Bind`), and the
- * Linux build is case-sensitive, so joining a slug onto content/ missed every
- * note whose filename had a space, and every lowercased target in production.
- */
-function readNoteSource(slug: string): string | null {
-  const index = readManifest<Record<string, { contentPath?: string }>>("content-index.json", {})
-  const contentPath = index[slug]?.contentPath
-  if (!contentPath) return null
-  return pipelineHost().noteSource(contentPath)
-}
+const readNoteSource = noteSourceBySlug
 
 /**
  * Extract content under a specific heading (inclusive of heading, stops at next same-level heading).

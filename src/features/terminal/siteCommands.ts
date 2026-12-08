@@ -17,7 +17,8 @@ import { MODES } from "@/config/modes"
 import { MOODS, QUIPS, contextualQuip, listeningQuip, pickFrom } from "@/features/glorp/glorp"
 import { nowPlaying } from "@/lib/musicSignal"
 import { readTrail } from "./trail"
-import { apiErrorMessage, apiPost } from "@/lib/api"
+import { ApiError, apiErrorMessage, apiGet, apiPost, apiPut } from "@/lib/api"
+import { DESK_SLUG, longDate, parseDesk, plainText, serializeDesk, setLead, setShelf, shelfIndex, type Desk } from "@/lib/desk-source"
 import { isIsoDate, localIso } from "@/lib/iso-day"
 
 const PARTICLES: Particle[] = ["snow", "leaves", "blossom", "motes", "rain"]
@@ -479,9 +480,7 @@ export const SITE_COMMANDS: TerminalCommand[] = [
       const stamp = args[0] === "-t"
       const text = (stamp ? args.slice(1) : args).join(" ").trim()
       if (!text) return ctx.print("usage: jot [-t] <text>   (the line goes to the end of today's draft)", "muted")
-      // Lazily: supabase.ts reads import.meta.env, and the client loads on demand anyway (gotcha #23).
-      const { loadSupabase } = await import("@/lib/supabase")
-      const token = (await (await loadSupabase())?.auth.getSession())?.data.session?.access_token
+      const token = await ownerToken()
       if (!token) return ctx.requireLogin()
       const now = new Date()
       try {
@@ -497,6 +496,17 @@ export const SITE_COMMANDS: TerminalCommand[] = [
     },
   },
   {
+    name: "desk",
+    group: "content",
+    only: ["dock", "page"],
+    help: {
+      usage: "desk [<shelf> <text>|<shelf> -|note <text>|publish|discard]",
+      description: "What's on the desk (the owner can rearrange it, then publish)",
+    },
+    complete: (_ctx, value) => prefix(["publish", "discard", "note", ...deskLabels()], value),
+    run: (ctx, args) => runDesk(ctx, args),
+  },
+  {
     name: "write",
     group: "content",
     only: ["dock", "page"],
@@ -509,3 +519,131 @@ export const SITE_COMMANDS: TerminalCommand[] = [
     },
   },
 ]
+
+/** The signed-in owner's access token, or null. Lazily: supabase.ts loads on demand (gotcha #23). */
+async function ownerToken(): Promise<string | null> {
+  const { loadSupabase } = await import("@/lib/supabase")
+  return (await (await loadSupabase())?.auth.getSession())?.data.session?.access_token ?? null
+}
+
+// ── the desk (src/lib/desk-source.ts) ──
+
+/** Shelf labels for completion: the staged desk's, lowercased. */
+function deskLabels(): string[] {
+  const draft = useStore.getState().deskDraft
+  return draft ? parseDesk(draft.source).shelves.map((s) => s.label.toLowerCase()) : ["making", "reading", "listening"]
+}
+
+function printDesk(ctx: TerminalContext, desk: Desk, staged: string[] | null) {
+  const when = desk.updated ? ` · updated ${longDate(desk.updated)}` : ""
+  ctx.print("")
+  ctx.print(`  on the desk${when}`, "accent")
+  if (desk.lead) ctx.print(`  ${plainText(desk.lead)}`, "muted")
+  const width = Math.max(8, ...desk.shelves.map((s) => s.label.length + 2))
+  for (const s of desk.shelves) ctx.print(`  ${s.label.toLowerCase().padEnd(width)}${plainText(s.text)}`)
+  if (!desk.shelves.length) ctx.print("  (bare)", "muted")
+  if (staged) {
+    ctx.print("")
+    ctx.print(`  unpublished: ${staged.join(", ")}. \`desk publish\` commits them (one deploy), \`desk discard\` drops them.`, "accent")
+  }
+}
+
+async function runDesk(ctx: TerminalContext, args: string[]) {
+  const store = useStore.getState()
+  const owner = ctx.user()?.role === "admin"
+  const draft = store.deskDraft
+  const verb = args[0]?.toLowerCase()
+
+  // Just looking: everyone sees the published desk; the owner sees their staged one.
+  if (!verb) {
+    if (owner && draft) return printDesk(ctx, parseDesk(draft.source), draft.changes)
+    const note = ctx.notes().find((n) => n.slug === DESK_SLUG)
+    const source = note ? await ctx.fetchNote(note.contentPath) : null
+    if (!source) return ctx.print("the desk is bare today.", "muted")
+    return printDesk(ctx, parseDesk(source), null)
+  }
+  if (!owner) return ctx.print("only the owner rearranges the desk. `desk` on its own shows what's on it.", "muted")
+
+  if (verb === "discard") {
+    if (!draft) return ctx.print("nothing staged.", "muted")
+    store.setDeskDraft(null)
+    return ctx.print("desk changes dropped.", "success")
+  }
+
+  const token = await ownerToken()
+  if (!token) return ctx.requireLogin()
+
+  if (verb === "publish") {
+    if (!draft) return ctx.print("nothing staged. Put something on a shelf first: `desk reading …`", "muted")
+    ctx.print("publishing the desk...", "muted")
+    try {
+      const res = await apiPut<{ commit?: string; url?: string; unchanged?: boolean }>(
+        "/api/desk",
+        { source: draft.source, base: draft.base, summary: draft.changes.join(", ") },
+        { token },
+      )
+      store.setDeskDraft(null)
+      if (res.unchanged) return ctx.print("master already has this desk. nothing to do.", "muted")
+      ctx.print(`published (${res.commit?.slice(0, 7)}). the homepage catches up when the deploy lands, about a minute.`, "success")
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 409) {
+        return ctx.print("the desk changed on master since you started (an Obsidian edit?). `desk discard`, then redo it on the new desk.", "error")
+      }
+      ctx.print(`desk: ${apiErrorMessage(e, "could not publish")}`, "error")
+    }
+    return
+  }
+
+  // An edit: start from master's desk the first time, then keep staging.
+  let base = draft
+  if (!base) {
+    try {
+      const repo = await apiGet<{ source: string }>("/api/desk", { token })
+      base = { base: repo.source, source: repo.source, changes: [] }
+    } catch (e) {
+      return ctx.print(`desk: ${apiErrorMessage(e, "could not read the desk")}`, "error")
+    }
+  }
+  const desk = parseDesk(base.source)
+  const today = localIso(new Date())
+  const unquote = (t: string) => t.trim().replace(/^"(.*)"$/s, "$1").trim()
+  const rest = args.join(" ")
+  let next: Desk
+  let change: string
+
+  if (verb === "note") {
+    const text = unquote(args.slice(1).join(" "))
+    next = setLead(desk, text === "-" ? "" : text, today)
+    change = text === "-" ? "cleared the note" : "the note"
+  } else {
+    // The shelf: a "quoted label", else the longest existing label the words
+    // start with ("looking at …"), else the first word (a new shelf).
+    let label: string
+    let text: string
+    const quoted = /^"([^"]+)"\s*(.*)$/s.exec(rest)
+    if (quoted) {
+      [label, text] = [quoted[1], quoted[2]]
+    } else {
+      const words = rest.split(/\s+/)
+      let n = 1
+      for (let k = Math.min(words.length, 4); k >= 1; k--) {
+        if (shelfIndex(desk, words.slice(0, k).join(" ")) >= 0) { n = k; break }
+      }
+      label = words.slice(0, n).join(" ")
+      text = words.slice(n).join(" ")
+    }
+    text = unquote(text)
+    if (!text) {
+      const at = shelfIndex(desk, label)
+      return ctx.print(at >= 0 ? `${desk.shelves[at].label.toLowerCase()}: ${plainText(desk.shelves[at].text)}` : `no '${label}' shelf. \`desk ${label} <text>\` adds one.`, "muted")
+    }
+    const clearing = text === "-"
+    if (clearing && shelfIndex(desk, label) < 0) return ctx.print(`no '${label}' shelf to clear.`, "muted")
+    next = setShelf(desk, label, clearing ? null : text, today)
+    change = clearing ? `cleared ${label.toLowerCase()}` : label.toLowerCase()
+  }
+
+  const changes = base.changes.includes(change) ? base.changes : [...base.changes, change]
+  store.setDeskDraft({ base: base.base, source: serializeDesk(next), changes })
+  printDesk(ctx, next, changes)
+}

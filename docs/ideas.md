@@ -18,12 +18,13 @@ end of this list, give or take the canvas.
    dock keeps the live room.
 3. ~~**Music.**~~ Done 2026-12-08 (see Done). Left: check the scratch feel
    on a real deck of tracks, and the "Music, further" ideas below.
-4. **The Desk.** Half done: daily notes are written in the browser at
-   `/write` (2026-11-11), and `jot` appends to today's draft. Remaining:
-   `content/desk.md` + a `desk` CLI in the jot/wavify idiom
-   (`desk reading "…"`, `desk making "…"`, `desk haiku`), feeding the
-   homepage's "On the desk" block (drafted by hand in `index.md` for now).
-   An Obsidian plugin later, for the phone.
+4. **The Desk.** Mostly done: daily notes are written in the browser at
+   `/write` (2026-11-11), `jot` appends to today's draft, and (2026-12-08)
+   the homepage's "On the desk" is `content/desk.md`, shown by `<Desk />`
+   and edited with `desk reading …` in the prompt (staged, then
+   `desk publish`) or `npm run desk` on the laptop. Left: `desk haiku`,
+   `desk capture` (a seedling note into the vault), a "found in a drawer"
+   old note on the desk, and an Obsidian plugin later, for the phone.
 5. ~~**Rooms + the background state machine.**~~ Mostly done 2026-12-08 (see
    Done). Left, in ROADMAP §1: rooms contributing their own prompt commands,
    the OS hosting other rooms' windows through the contract, and the ratchet

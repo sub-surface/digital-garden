@@ -22,7 +22,7 @@
  *    e.g. an Obsidian edit pushed from the laptop.
  */
 import type { RouteCtx } from "./types"
-import { CONTENT_REPO, ghApi, jsonResponse, readJson, upstreamError } from "./lib"
+import { CONTENT_REPO, base64Utf8, bytesBase64, ghApi, jsonResponse, readJson, upstreamError } from "./lib"
 import { appendJot, dailyRepoPath, dailySlugFor, fullTitle, isIsoDate, parseDaily, scaffoldDaily, serializeDaily } from "../lib/daily-source"
 import { ogCardBase } from "../lib/slug"
 
@@ -45,18 +45,6 @@ interface DraftRow {
   committed_sha: string | null
 }
 
-// ── encoding ──
-function bytesBase64(bytes: Uint8Array): string {
-  let bin = ""
-  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
-  return btoa(bin)
-}
-function base64Utf8(b64: string): string {
-  const bin = atob(b64.replace(/\s+/g, ""))
-  const bytes = new Uint8Array(bin.length)
-  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
-  return new TextDecoder().decode(bytes)
-}
 const ghPath = (p: string) => p.split("/").map(encodeURIComponent).join("/")
 const now = () => new Date().toISOString()
 

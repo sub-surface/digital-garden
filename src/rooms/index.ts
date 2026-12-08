@@ -10,6 +10,11 @@
  *  - `backgrounds`: pages of the room that draw their own board behind them.
  *    The store derives the drawn background from these (`effectiveBgMode`), so
  *    no component switches the background on navigation.
+ *  - `commands`: prompt commands the room contributes. Help and completion
+ *    are declared here; each `run` is loaded on first use.
+ *  - `windows`: parts of the room another host may open (the OS desktop
+ *    shows the wiki's pages and the chat room as windows), so a host asks the
+ *    room rather than reaching into its directory.
  *
  * Boundary (eslint.config.js, `no-restricted-imports`): core code never
  * imports a room's directory statically. The only way in is a loader here or a
@@ -18,6 +23,10 @@
  */
 import type { ComponentType } from "react"
 import type { BgMode } from "@/store"
+import type { RoomCommand } from "@/features/terminal/types"
+import { noteCompletions } from "@/features/terminal/notes"
+
+export type { RoomCommand }
 
 export interface RoomDef {
   id: string
@@ -34,6 +43,9 @@ export interface RoomDef {
   overlays?: boolean
   /** Page slug (lowercase) → the board that page draws behind itself. */
   backgrounds?: Readonly<Record<string, BgMode>>
+  commands?: readonly RoomCommand[]
+  // Each loader keeps its component's own props type (see `roomWindows`).
+  windows?: Readonly<Record<string, () => Promise<ComponentType<any>>>>
 }
 
 /** Identity with the literal types kept, so room ids become a union. */
@@ -66,15 +78,47 @@ export const ROOMS = [
     note: "wiki",
     host: "wiki.subsurfaces.net",
     dev: flag(env.VITE_WIKI_MODE),
-    shell: () => import("@/components/layout/WikiShell").then((m) => m.WikiShell),
+    shell: () => import("@/components/ui/wiki/WikiShell").then((m) => m.WikiShell),
     overlays: true,
+    commands: [
+      {
+        name: "edit",
+        group: "people",
+        help: { usage: "edit <note>", description: "Open a note in the wiki editor" },
+        complete: noteCompletions,
+        run: () => import("@/components/ui/wiki/commands").then((m) => m.edit),
+      },
+      {
+        name: "new",
+        group: "people",
+        help: { usage: "new", description: "Create a wiki page" },
+        requireRole: "editor",
+        run: () => import("@/components/ui/wiki/commands").then((m) => m.newPage),
+      },
+      {
+        name: "admin",
+        group: "people",
+        help: { usage: "admin", description: "Open the owner dashboard" },
+        requireRole: "admin",
+        run: () => import("@/components/ui/wiki/commands").then((m) => m.admin),
+      },
+    ],
+    windows: {
+      admin: () => import("@/components/ui/wiki/WikiAdminPage").then((m) => m.WikiAdminPage),
+      profile: () => import("@/components/ui/wiki/WikiProfilePage").then((m) => m.WikiProfilePage),
+      new: () => import("@/components/ui/wiki/WikiNewPage").then((m) => m.WikiNewPage),
+      edit: () => import("@/components/ui/wiki/WikiEditPage").then((m) => m.WikiEditPage),
+    },
   }),
   defineRoom({
     id: "chat",
     title: "philchat",
     host: "chat.subsurfaces.net",
     dev: flag(env.VITE_CHAT_MODE),
-    shell: () => import("@/components/layout/ChatShell").then((m) => m.ChatShell),
+    shell: () => import("@/components/ui/chat/ChatShell").then((m) => m.ChatShell),
+    windows: {
+      room: () => import("@/components/ui/chat/ChatRoom").then((m) => m.ChatRoom),
+    },
   }),
   defineRoom({
     id: "music",
@@ -101,6 +145,11 @@ export function roomById(id: string): Room | undefined {
 const PAGE_BACKGROUNDS: ReadonlyMap<string, BgMode> = new Map(
   ROOMS.flatMap((r) => ("backgrounds" in r ? Object.entries(r.backgrounds) : [])),
 )
+
+/** The parts of a room other hosts may open, with their props types intact. */
+export function roomWindows<Id extends RoomId>(id: Id): Extract<Room, { id: Id }> extends { windows: infer W } ? W : never {
+  return (ROOMS.find((r) => r.id === id) as { windows?: unknown })?.windows as never
+}
 
 /** The board a page draws behind itself, if it has one. */
 export function pageBackground(slug: string): BgMode | undefined {

@@ -21,6 +21,7 @@ import {
   handleWriteDayGet, handleWriteDayPut, handleWriteDayDelete, handleWriteDays, handleWriteRevisions,
   handleWriteJot, handleWriteMedia, handleWriteMediaGet, handleWriteCommit, handleWriteFont,
 } from "./write"
+import { handleDeskGet, handleDeskPut } from "./desk"
 
 /**
  * Route table with declarative middleware:
@@ -101,6 +102,8 @@ const routes: Route[] = [
   { method: "POST", pattern: /^\/api\/write\/media$/, auth: "admin", handler: handleWriteMedia },
   { method: "GET", pattern: /^\/api\/write\/media\/([0-9-]{10})\/([a-z0-9.-]+)$/, auth: "admin", handler: handleWriteMediaGet },
   { method: "POST", pattern: /^\/api\/write\/commit$/, auth: "admin", handler: handleWriteCommit },
+  { method: "GET", pattern: /^\/api\/desk$/, auth: "admin", handler: handleDeskGet },
+  { method: "PUT", pattern: /^\/api\/desk$/, auth: "admin", handler: handleDeskPut },
 ]
 
 const WRITE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"])

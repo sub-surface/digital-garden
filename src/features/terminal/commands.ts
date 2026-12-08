@@ -13,10 +13,11 @@
  * longer exist.
  */
 
-import type { TerminalCommand, TerminalContext, TerminalNote } from "./types"
+import type { TerminalCommand, TerminalContext } from "./types"
 import type { Surface } from "./types"
-import { normalizeSlug } from "@/lib/slug"
 import { SITE_COMMANDS } from "./siteCommands"
+import { findNote, matchesPrefix, noteCompletions } from "./notes"
+import { ROOMS, type RoomCommand } from "@/rooms"
 
 // ---------------------------------------------------------------------------
 // helpers
@@ -26,26 +27,6 @@ const pick = <T,>(arr: readonly T[]): T => arr[Math.floor(Math.random() * arr.le
 
 const wait = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms))
 
-function matchesPrefix(values: readonly string[], value: string): string[] {
-  const q = value.toLowerCase()
-  return Array.from(new Set(values.filter((candidate) => candidate.toLowerCase().startsWith(q)))).sort()
-}
-
-function noteCompletions(ctx: TerminalContext, value: string): string[] {
-  return matchesPrefix(ctx.notes().map((note) => note.slug), value)
-}
-
-function findNote(ctx: TerminalContext, query: string): TerminalNote | null {
-  const q = normalizeSlug(query)
-  const notes = ctx.notes()
-  return (
-    notes.find((n) => normalizeSlug(n.slug) === q) ??
-    notes.find((n) => n.title.toLowerCase() === query.toLowerCase()) ??
-    notes.find((n) => normalizeSlug(n.slug).endsWith(`/${q}`)) ??
-    notes.find((n) => n.title.toLowerCase().includes(query.toLowerCase())) ??
-    null
-  )
-}
 
 function columns(items: string[], width = 3): string[] {
   const out: string[] = []
@@ -614,32 +595,6 @@ const people: TerminalCommand[] = [
       ctx.navigate(`https://subsurfaces.net/user/${encodeURIComponent(name)}`)
     },
   },
-  {
-    name: "edit",
-    group: "people",
-    help: { usage: "edit <note>", description: "Open a note in the wiki editor" },
-    complete: noteCompletions,
-    run: (ctx, args) => {
-      if (!args.length) return ctx.print("usage: edit <note>", "warning")
-      const note = findNote(ctx, args.join(" "))
-      const slug = note?.slug ?? normalizeSlug(args.join(" "))
-      ctx.navigate(`https://wiki.subsurfaces.net/edit/${slug}`)
-    },
-  },
-  {
-    name: "new",
-    group: "people",
-    help: { usage: "new", description: "Create a wiki page" },
-    requireRole: "editor",
-    run: (ctx) => ctx.navigate("https://wiki.subsurfaces.net/new"),
-  },
-  {
-    name: "admin",
-    group: "people",
-    help: { usage: "admin", description: "Open the owner dashboard" },
-    requireRole: "admin",
-    run: (ctx) => ctx.navigate("https://wiki.subsurfaces.net/admin"),
-  },
 ]
 
 // ---------------------------------------------------------------------------
@@ -924,7 +879,17 @@ export const COMMANDS: readonly TerminalCommand[] = [
   ...people2,
   ...toys,
   ...programCommands,
+  ...ROOMS.flatMap((room) => ("commands" in room ? room.commands.map(fromRoom) : [])),
 ]
+
+/**
+ * A room's command (src/rooms): declared there with its help and completion,
+ * its `run` loaded the first time it's used, so the room's code stays out of
+ * the prompt's chunk.
+ */
+function fromRoom(cmd: RoomCommand): TerminalCommand {
+  return { ...cmd, run: async (ctx, args) => (await cmd.run())(ctx, args) }
+}
 
 const BY_NAME = new Map<string, TerminalCommand>()
 for (const cmd of COMMANDS) {

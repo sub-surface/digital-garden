@@ -22,6 +22,7 @@ import { apiGet } from "@/lib/api"
 import { useRestoredNotes } from "@/hooks/useRestoredNotes"
 import { useContentSearch, type ContentSearchResult } from "@/hooks/useContentSearch"
 import { ProgramHostProvider } from "@/components/ui/games/ProgramHostContext"
+import { roomWindows } from "@/rooms"
 import {
   useOS,
   useOSFiles,
@@ -57,21 +58,13 @@ import { isPaintFile } from "./paintModel"
 const Terminal = lazy(() =>
   import("@/features/terminal/Terminal").then((module) => ({ default: module.Terminal })),
 )
-const WikiAdminPage = lazy(() =>
-  import("@/components/ui/wiki/WikiAdminPage").then((module) => ({ default: module.WikiAdminPage })),
-)
-const WikiProfilePage = lazy(() =>
-  import("@/components/ui/wiki/WikiProfilePage").then((module) => ({ default: module.WikiProfilePage })),
-)
-const WikiNewPage = lazy(() =>
-  import("@/components/ui/wiki/WikiNewPage").then((module) => ({ default: module.WikiNewPage })),
-)
-const WikiEditPage = lazy(() =>
-  import("@/components/ui/wiki/WikiEditPage").then((module) => ({ default: module.WikiEditPage })),
-)
-const ChatRoom = lazy(() =>
-  import("@/components/ui/chat/ChatRoom").then((module) => ({ default: module.ChatRoom })),
-)
+// Other rooms' windows, asked of the rooms table rather than imported (src/rooms).
+const wiki = roomWindows("wiki")
+const WikiAdminPage = lazy(() => wiki.admin().then((C) => ({ default: C })))
+const WikiProfilePage = lazy(() => wiki.profile().then((C) => ({ default: C })))
+const WikiNewPage = lazy(() => wiki.new().then((C) => ({ default: C })))
+const WikiEditPage = lazy(() => wiki.edit().then((C) => ({ default: C })))
+const ChatRoom = lazy(() => roomWindows("chat").room().then((C) => ({ default: C })))
 
 // ---------------------------------------------------------------------------
 // Document apps — chrome differs, renderer does not.
