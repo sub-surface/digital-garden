@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { useFocusTrap } from "@/hooks/useFocusTrap"
 import styles from "./GameCabinet.module.scss"
-import { useProgramHost } from "./ProgramHostContext"
+import { useProgramHost } from "@/rooms/programHost"
 import { readStoredInt, writeStored } from "./gameUtils"
 
 export type CabinetStatus = "ready" | "playing" | "won" | "lost"

@@ -22,13 +22,13 @@ end of this list, give or take the canvas.
    `/write` (2026-11-11), `jot` appends to today's draft, and (2026-12-08)
    the homepage's "On the desk" is `content/desk.md`, shown by `<Desk />`
    and edited with `desk reading …` in the prompt (staged, then
-   `desk publish`) or `npm run desk` on the laptop. Left: `desk haiku`,
-   `desk capture` (a seedling note into the vault), a "found in a drawer"
-   old note on the desk, and an Obsidian plugin later, for the phone.
+   `desk publish`) or `npm run desk` on the laptop. Also done 2026-12-08:
+   `desk haiku` (found in the shelves' words), `desk capture` (a private
+   seedling into content/Seedlings/) and "In a drawer", the day's old note
+   under the desk. Left: an Obsidian plugin later, for the phone.
 5. ~~**Rooms + the background state machine.**~~ Mostly done 2026-12-08 (see
-   Done). Left, in ROADMAP §1: rooms contributing their own prompt commands,
-   the OS hosting other rooms' windows through the contract, and the ratchet
-   list in the lint boundary.
+   Done). The rest (room commands, windows, the lint ratchet, per-room
+   settings stores, the program host contract) followed the same day.
 6. **The prompt as companion, part 2.** `ask <word>` (what the garden says
    about it, as snippets from the search index), `trail pdf` (this visit's
    pages as one typeset PDF, a keepsake), and the new **boot**: a clean,

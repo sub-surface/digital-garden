@@ -11,6 +11,7 @@ export const ISLAND_NAMES = [
   "Gallery",
   "Query",
   "OnThisDay",
+  "Drawer",
   "DailyNav",
   "DailyThreads",
   "GameOfLife",

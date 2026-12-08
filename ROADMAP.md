@@ -19,12 +19,13 @@ Conventions
 - [ ] Sanitizer → allowlist: `rehype-sanitize` with a schema for KaTeX, sidenotes, telescopic/callout
       markup, island `data-*` and `VIDEO_FRAME_HOSTS` iframes; only with a corpus diff proving every
       rendered note is unchanged (garden-reset follow-ups).
-- [~] Rooms contract + lint boundary (`defineRoom`, `src/rooms/index.ts`), with the background/music
+- [x] Rooms contract + lint boundary (`defineRoom`, `src/rooms/index.ts`), with the background/music
       state machines: shipped 2026-12-08. Also done 2026-12-08: rooms contribute prompt commands
       (`commands`, run loaded on first use; the wiki's `edit`/`new`/`admin` moved there), the OS opens
       wiki and chat windows through `roomWindows()`, and the lint ratchet is cleared (WikiInfobox moved
-      to reader/, WikiShell/ChatShell into their rooms). Remaining: per-room store slices; the OS's
-      static `ProgramHostProvider` import from games.
+      to reader/, WikiShell/ChatShell into their rooms), then rooms keep their own settings
+      (`roomStore`, chat and chess moved out of the garden store) and the program host contract moved
+      to `src/rooms/programHost.ts`. Remaining: nothing structural; new room state goes in a `roomStore`.
 - [ ] Sweep (phase 8): `activeOverlay`, `GameCabinet` owning zen (HeXO, Collider, SIGIL, Snake and Life
       still carry their own), dependency cuts.
 

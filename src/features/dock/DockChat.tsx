@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react"
 import { useAuth } from "@/hooks/useAuth"
-import { useStore } from "@/store"
+import { useChatSettings } from "@/components/ui/chat/chatPrefs"
 import { apiGet } from "@/lib/api"
 import { ChatRoom } from "@/components/ui/chat/ChatRoom"
 import { WikiAuthModal } from "@/components/ui/wiki/WikiAuthModal"
@@ -14,8 +14,8 @@ import chatStyles from "@/components/ui/chat/Chat.module.scss"
  */
 export function DockChat() {
   const { session, username, avatar_url } = useAuth()
-  const chatDensity = useStore((s) => s.chatDensity)
-  const chatFontScale = useStore((s) => s.chatFontScale)
+  const chatDensity = useChatSettings((s) => s.density)
+  const chatFontScale = useChatSettings((s) => s.fontScale)
   const [showAuth, setShowAuth] = useState(false)
   const [room, setRoom] = useState<ChatRoomType | null>(null)
   const [rooms, setRooms] = useState<ChatRoomType[]>([])

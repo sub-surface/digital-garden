@@ -19,6 +19,10 @@ import { nowPlaying } from "@/lib/musicSignal"
 import { readTrail } from "./trail"
 import { ApiError, apiErrorMessage, apiGet, apiPost, apiPut } from "@/lib/api"
 import { DESK_SLUG, longDate, parseDesk, plainText, serializeDesk, setLead, setShelf, shelfIndex, type Desk } from "@/lib/desk-source"
+import { foundHaiku } from "@/lib/found-haiku"
+import { drawerBlurb, drawerPick, drawerWhen } from "@/lib/drawer"
+import { splitCapture } from "@/lib/seedling"
+import { isLandableNote } from "@/hooks/useRandomNote"
 import { isIsoDate, localIso } from "@/lib/iso-day"
 
 const PARTICLES: Particle[] = ["snow", "leaves", "blossom", "motes", "rain"]
@@ -500,10 +504,10 @@ export const SITE_COMMANDS: TerminalCommand[] = [
     group: "content",
     only: ["dock", "page"],
     help: {
-      usage: "desk [<shelf> <text>|<shelf> -|note <text>|publish|discard]",
-      description: "What's on the desk (the owner can rearrange it, then publish)",
+      usage: "desk [haiku [again|keep]|drawer [again]|<shelf> <text>|<shelf> -|note <text>|capture <title> [:: text]|publish|discard]",
+      description: "What's on the desk: a found haiku, an old note from the drawer (the owner rearranges it, plants seedlings, publishes)",
     },
-    complete: (_ctx, value) => prefix(["publish", "discard", "note", ...deskLabels()], value),
+    complete: (_ctx, value) => prefix(["haiku", "drawer", "capture", "publish", "discard", "note", ...deskLabels()], value),
     run: (ctx, args) => runDesk(ctx, args),
   },
   {
@@ -548,21 +552,72 @@ function printDesk(ctx: TerminalContext, desk: Desk, staged: string[] | null) {
   }
 }
 
-async function runDesk(ctx: TerminalContext, args: string[]) {
+/** The published desk's source, or null. */
+async function publishedDesk(ctx: TerminalContext): Promise<string | null> {
+  const note = ctx.notes().find((n) => n.slug === DESK_SLUG)
+  return note ? ctx.fetchNote(note.contentPath) : null
+}
+
+/** How far `again` has gone today: the haiku's and the drawer's turns, and the last haiku shown. */
+const rummage = { day: "", haiku: 0, drawer: 0, last: null as string[] | null }
+
+function dayNumber(iso: string): number {
+  return Math.floor(Date.parse(`${iso}T00:00:00Z`) / 864e5)
+}
+
+/** `desk haiku [again|keep]`: a 5-7-5 found in the desk's own words (src/lib/found-haiku.ts). */
+async function deskHaiku(ctx: TerminalContext, how: string | undefined, owner: boolean) {
+  const store = useStore.getState()
+  if (how === "keep") {
+    if (!owner) return ctx.print("only the owner can pin a haiku to the desk.", "muted")
+    if (!rummage.last) return ctx.print("no haiku yet. `desk haiku` finds one.", "muted")
+    return runDesk(ctx, ["note", rummage.last.map((l) => `*${l}*`).join("  \n")])
+  }
+  const source = (owner && store.deskDraft?.source) || await publishedDesk(ctx)
+  if (!source) return ctx.print("the desk is bare; nothing to find a poem in.", "muted")
+  const desk = parseDesk(source)
+  const passages = desk.shelves.map((s) => plainText(s.text))
+  if (how === "again") rummage.haiku++
+  const poem = foundHaiku(passages, dayNumber(localIso(new Date())) * 31 + rummage.haiku)
+  if (!poem) return ctx.print("no haiku on the desk today; the shelves are too sparse.", "muted")
+  rummage.last = poem
+  ctx.print("")
+  for (const line of poem) ctx.print(`  ${line}`, "accent")
+  ctx.print("")
+  ctx.print(`  found on the desk. \`desk haiku again\` for another${owner ? ", `desk haiku keep` pins it as the desk's note" : ""}.`, "muted")
+}
+
+/** `desk drawer [again]`: the day's old note (src/lib/drawer.ts), the one under the desk. */
+function deskDrawer(ctx: TerminalContext, how: string | undefined) {
+  const index = useStore.getState().contentIndex
+  if (!index) return ctx.print("the drawer is stuck (the garden's index hasn't loaded yet).", "muted")
+  if (how === "again") rummage.drawer++
+  const note = drawerPick(Object.values(index), localIso(new Date()), rummage.drawer, (slug) => isLandableNote(slug, {}))
+  if (!note) return ctx.print("the drawer is empty.", "muted")
+  ctx.print(`  in the drawer${rummage.drawer ? ", further back" : ""}: ${note.title} (${drawerWhen(note)})`, "accent")
+  const blurb = drawerBlurb(note, 200)
+  if (blurb) ctx.print(`  ${blurb}`, "muted")
+  ctx.print(`  \`open ${note.slug}\` takes it out; \`desk drawer again\` rummages further.`, "muted")
+}
+
+async function runDesk(ctx: TerminalContext, args: string[]): Promise<void> {
   const store = useStore.getState()
   const owner = ctx.user()?.role === "admin"
   const draft = store.deskDraft
   const verb = args[0]?.toLowerCase()
+  const today = localIso(new Date())
+  if (rummage.day !== today) Object.assign(rummage, { day: today, haiku: 0, drawer: 0 })
 
   // Just looking: everyone sees the published desk; the owner sees their staged one.
   if (!verb) {
     if (owner && draft) return printDesk(ctx, parseDesk(draft.source), draft.changes)
-    const note = ctx.notes().find((n) => n.slug === DESK_SLUG)
-    const source = note ? await ctx.fetchNote(note.contentPath) : null
+    const source = await publishedDesk(ctx)
     if (!source) return ctx.print("the desk is bare today.", "muted")
     return printDesk(ctx, parseDesk(source), null)
   }
-  if (!owner) return ctx.print("only the owner rearranges the desk. `desk` on its own shows what's on it.", "muted")
+  if (verb === "haiku") return deskHaiku(ctx, args[1]?.toLowerCase(), owner)
+  if (verb === "drawer") return deskDrawer(ctx, args[1]?.toLowerCase())
+  if (!owner) return ctx.print("only the owner rearranges the desk. `desk`, `desk haiku` and `desk drawer` are for everyone.", "muted")
 
   if (verb === "discard") {
     if (!draft) return ctx.print("nothing staged.", "muted")
@@ -572,6 +627,19 @@ async function runDesk(ctx: TerminalContext, args: string[]) {
 
   const token = await ownerToken()
   if (!token) return ctx.requireLogin()
+
+  if (verb === "capture") {
+    const { title, text } = splitCapture(args.slice(1).join(" "))
+    if (!title) return ctx.print("usage: desk capture <title> [:: a line or two]", "muted")
+    ctx.print("planting...", "muted")
+    try {
+      const res = await apiPost<{ commit: string; path: string }>("/api/desk/capture", { title, text }, { token })
+      ctx.print(`planted ${res.path} (${res.commit.slice(0, 7)}), private until you tend it. it's in the vault at your next pull.`, "success")
+    } catch (e) {
+      ctx.print(`desk: ${apiErrorMessage(e, "could not plant the seedling")}`, "error")
+    }
+    return
+  }
 
   if (verb === "publish") {
     if (!draft) return ctx.print("nothing staged. Put something on a shelf first: `desk reading …`", "muted")
@@ -605,7 +673,6 @@ async function runDesk(ctx: TerminalContext, args: string[]) {
     }
   }
   const desk = parseDesk(base.source)
-  const today = localIso(new Date())
   const unquote = (t: string) => t.trim().replace(/^"(.*)"$/s, "$1").trim()
   const rest = args.join(" ")
   let next: Desk

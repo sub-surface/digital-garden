@@ -1,7 +1,7 @@
 import { useState, useMemo, useRef, useCallback, useEffect } from "react"
 import { initialState, placeStone, botMove, key, stonesLeft, type HexoState } from "@/lib/hexo"
 import styles from "./HexoPage.module.scss"
-import { useProgramHost } from "./ProgramHostContext"
+import { useProgramHost } from "@/rooms/programHost"
 import { ignoreGameKey } from "./gameUtils"
 import { sfx } from "@/lib/sfx"
 

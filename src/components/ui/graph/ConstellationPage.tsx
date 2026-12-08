@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import { useNavigate } from "@tanstack/react-router"
 import * as d3 from "d3"
 import { useStore } from "@/store"
-import { useProgramHost } from "@/components/ui/games/ProgramHostContext"
+import { useProgramHost } from "@/rooms/programHost"
 import styles from "./ConstellationPage.module.scss"
 
 /**

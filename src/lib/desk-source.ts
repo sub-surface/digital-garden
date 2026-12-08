@@ -119,11 +119,15 @@ export function longDate(iso: string): string {
   return d.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" })
 }
 
-/** The markdown a `<Desk />` line becomes. */
+/**
+ * The markdown a `<Desk />` line becomes: the date, the note, the shelves,
+ * then `<Drawer />` (the day's old note, src/lib/drawer.ts; an island because
+ * it changes with the day, not the build).
+ */
 export function deskBlock(desk: Desk): string {
   const date = desk.updated ? `*Updated ${longDate(desk.updated)}*` : ""
   const shelves = desk.shelves.map((s, i) => `**${s.label}** · ${s.text}${i < desk.shelves.length - 1 ? "  " : ""}`)
-  return [date, desk.lead, shelves.join("\n"), desk.tail].filter((p) => p.trim()).join("\n\n")
+  return [date, desk.lead, shelves.join("\n"), "<Drawer />", desk.tail].filter((p) => p.trim()).join("\n\n")
 }
 
 const DESK_LINE = /^[ \t]*<Desk\s*\/>[ \t]*$/m

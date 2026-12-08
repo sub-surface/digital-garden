@@ -2,6 +2,7 @@ import { useState, useMemo, useEffect, useCallback, useRef } from "react"
 import { Chess, type Move, type Square, type PieceSymbol } from "chess.js"
 import { Chessboard } from "react-chessboard"
 import { useStore } from "@/store"
+import { useChessSettings } from "./chessPrefs"
 import { pickBotMove, BOT_FLAVOURS, type BotFlavour } from "@/lib/chessBot"
 import { ignoreGameKey } from "./gameUtils"
 import { sfx } from "@/lib/sfx"
@@ -121,8 +122,9 @@ export function ChessPage() {
   const [view, setView] = useState<number | null>(null)
   const askBot = useChessBot()
 
-  const botFlavour = useStore((s) => s.chessBot)
-  const setBotFlavour = useStore((s) => s.setChessBot)
+  const botFlavour = useChessSettings((s) => s.bot)
+  const setChess = useChessSettings((s) => s.set)
+  const setBotFlavour = useCallback((bot: BotFlavour) => setChess({ bot }), [setChess])
   const [record, setRecord] = useState<Rec>(() => readRec(botFlavour))
   useEffect(() => { setRecord(readRec(botFlavour)) }, [botFlavour])
 

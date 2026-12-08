@@ -1,6 +1,6 @@
 import { useDeferredValue, useEffect, useRef, useState, useMemo } from "react"
 import { ignoreGameKey } from "./gameUtils"
-import { useProgramHost } from "./ProgramHostContext"
+import { useProgramHost } from "@/rooms/programHost"
 import styles from "./PersianCarpetPage.module.scss"
 
 /**

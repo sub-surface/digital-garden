@@ -1,5 +1,5 @@
 import { Outlet } from "@tanstack/react-router"
-import { useStore } from "@/store"
+import { useChatSettings } from "./chatPrefs"
 import { NotificationBanner } from "@/components/ui/NotificationBanner"
 import { ErrorBoundary } from "@/components/ui/ErrorBoundary"
 import styles from "./ChatShell.module.scss"
@@ -14,8 +14,8 @@ import styles from "./ChatShell.module.scss"
  * pending a redesign as a small social space.
  */
 export function ChatShell() {
-  const chatDensity = useStore((s) => s.chatDensity)
-  const chatFontScale = useStore((s) => s.chatFontScale)
+  const chatDensity = useChatSettings((s) => s.density)
+  const chatFontScale = useChatSettings((s) => s.fontScale)
 
   return (
     <div

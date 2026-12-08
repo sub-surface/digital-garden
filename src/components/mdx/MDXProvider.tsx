@@ -41,6 +41,7 @@ export const mdxComponents: Record<string, AnyComponent> = {
   Gallery: named(() => import("./Gallery"), "Gallery"),
   Query: named(() => import("./Query"), "Query"),
   OnThisDay: named(() => import("./OnThisDay"), "OnThisDay"),
+  Drawer: named(() => import("./Drawer"), "Drawer"),
   DailyNav: named(() => import("./Daily"), "DailyNav"),
   DailyThreads: named(() => import("./Daily"), "DailyThreads"),
   GameOfLife: named(() => import("./GameOfLife"), "GameOfLife"),

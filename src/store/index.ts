@@ -4,8 +4,8 @@ import { persist, createJSONStorage } from "zustand/middleware"
 import type { PanelCard, ContentIndex, NoteMetadata } from "@/types/content"
 import { SITE_DEFAULTS, type SiteConfig } from "@/config/site-defaults"
 import { isPhoneViewport } from "@/config/breakpoints"
-import type { BotFlavour } from "@/lib/chessBot"
 import { pageBackground } from "@/rooms"
+import { adoptRoomLegacy } from "@/rooms/roomStore"
 
 function hexToHsl(hex: string): [number, number, number] {
   const r = parseInt(hex.slice(1, 3), 16) / 255
@@ -251,10 +251,6 @@ interface GardenStore {
   cycleBgMode: () => void
   setBgOpacity: (v: number) => void
 
-  // Chess
-  chessBot: BotFlavour
-  setChessBot: (flavour: BotFlavour) => void
-
   // Panel navigation
   panelStack: PanelCard[]
   pushCard: (card: Omit<PanelCard, "depth">, fromDepth: number) => void
@@ -285,12 +281,6 @@ interface GardenStore {
   imageDimensions: Record<string, { width: number; height: number }> | null
   setImageDimensions: (dimensions: Record<string, { width: number; height: number }>) => void
 
-  // Chat display
-  chatDensity: "compact" | "comfortable" | "spacious"
-  setChatDensity: (d: GardenStore["chatDensity"]) => void
-  chatFontScale: number
-  setChatFontScale: (s: number) => void
-
   // Session overrides (for dev property manager)
   sessionOverrides: Record<string, Partial<NoteMetadata>>
   setOverride: (slug: string, data: Partial<NoteMetadata>) => void
@@ -318,7 +308,7 @@ const getInitialAccent = (): string => legacy("accentBase", String, "#427ab4")
  * session state (overlays, panel stack, content index) and must NOT persist. */
 const PERSISTED_KEYS = [
   "theme", "accentBase", "readerMeasureCh", "readerScale", "dockWidth", "promptHistory",
-  "chessBot", "chatDensity", "chatFontScale", "bgOpacity",
+  "bgOpacity",
   "bgMode", "bgEnabled", "bgBeat", "readerShowBg", "settingsCollapsed",
   "seasonal", "skyLight", "liveWeather", "glorpVisits",
   "musicPlace", "musicFloatPos", "deskDraft",
@@ -516,10 +506,6 @@ export const useStore = create<GardenStore>()(
         set((s) => ({ bgMode: BG_MODES[(BG_MODES.indexOf(s.bgMode) + 1) % BG_MODES.length] })),
       setBgOpacity: (bgOpacity) => set({ bgOpacity: Math.min(1, Math.max(0, bgOpacity)) }),
 
-      // Chess
-      chessBot: legacy<BotFlavour>("chessBot", (v) => v as BotFlavour, "casual"),
-      setChessBot: (chessBot) => set({ chessBot }),
-
       // Panel navigation. Every change to the stack or the route re-derives
       // activeGraphSlug, so nothing else may set it.
       panelStack: [],
@@ -562,14 +548,6 @@ export const useStore = create<GardenStore>()(
       imageDimensions: null,
       setImageDimensions: (imageDimensions) => set({ imageDimensions }),
 
-      // Chat display
-      chatDensity: legacy("chatDensity", (v) =>
-        (["compact", "comfortable", "spacious"].includes(v) ? v : "comfortable") as GardenStore["chatDensity"],
-        "comfortable"),
-      setChatDensity: (chatDensity) => set({ chatDensity }),
-      chatFontScale: legacy("chatFontScale", (v) => Number(v) || 1, 1),
-      setChatFontScale: (chatFontScale) => set({ chatFontScale }),
-
       // Session overrides
       sessionOverrides: {},
       setOverride: (slug, data) =>
@@ -590,6 +568,9 @@ export const useStore = create<GardenStore>()(
       },
       merge: (persisted, current) => {
         const saved = (persisted ?? {}) as Partial<GardenStore> & { bgStyle?: string; bgMode?: string }
+        // Room settings (chat density, the chess bot...) live in the rooms' own
+        // stores now: hand them over before this store rewrites garden-settings.
+        adoptRoomLegacy(saved)
         const merged = { ...current, ...saved } as GardenStore
         const mode = String(saved.bgMode ?? current.bgMode)
         const renamed = BG_MODE_RENAMES[mode] ?? mode

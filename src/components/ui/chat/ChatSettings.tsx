@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, type RefObject } from "react"
 import { createPortal } from "react-dom"
 import { apiGet, apiPost, apiDelete } from "@/lib/api"
-import { useStore } from "@/store"
+import { useChatSettings, type ChatDensity } from "./chatPrefs"
 import styles from "./ChatSettings.module.scss"
 
 const PRESET_COLORS = [
@@ -36,10 +36,11 @@ export function ChatSettings({ anchorRef, currentColor, onSave, onClose, accessT
   const [tab, setTab] = useState<Tab>("appearance")
   const [color, setColor] = useState(currentColor ?? "")
   const ref = useRef<HTMLDivElement>(null)
-  const chatDensity = useStore((s) => s.chatDensity)
-  const setChatDensity = useStore((s) => s.setChatDensity)
-  const chatFontScale = useStore((s) => s.chatFontScale)
-  const setChatFontScale = useStore((s) => s.setChatFontScale)
+  const chatDensity = useChatSettings((s) => s.density)
+  const chatFontScale = useChatSettings((s) => s.fontScale)
+  const setChat = useChatSettings((s) => s.set)
+  const setChatDensity = (density: ChatDensity) => setChat({ density })
+  const setChatFontScale = (fontScale: number) => setChat({ fontScale })
 
   const DENSITY_OPTIONS = ["compact", "comfortable", "spacious"] as const
   const SCALE_OPTIONS = [

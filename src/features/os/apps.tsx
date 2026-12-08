@@ -21,7 +21,7 @@ import type { ChatRoom as ChatRoomType } from "@/types/chat"
 import { apiGet } from "@/lib/api"
 import { useRestoredNotes } from "@/hooks/useRestoredNotes"
 import { useContentSearch, type ContentSearchResult } from "@/hooks/useContentSearch"
-import { ProgramHostProvider } from "@/components/ui/games/ProgramHostContext"
+import { ProgramHostProvider } from "@/rooms/programHost"
 import { roomWindows } from "@/rooms"
 import {
   useOS,

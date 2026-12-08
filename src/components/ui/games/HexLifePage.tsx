@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import { useNavigate } from "@tanstack/react-router"
 import { useStore } from "@/store"
 import styles from "./HexLifePage.module.scss"
-import { useProgramHost } from "./ProgramHostContext"
+import { useProgramHost } from "@/rooms/programHost"
 import { cssVarReader, startFrameLoop } from "./useGameLoop"
 import { ignoreGameKey } from "./gameUtils"
 import {
