@@ -1,5 +1,5 @@
 import { Env, RouteCtx } from "./types"
-import { corsHeaders, applyApiHeaders, jsonResponse, verifyAuth } from "./lib"
+import { corsHeaders, applyApiHeaders, jsonResponse, supabaseRest, verifyAuth } from "./lib"
 import { getContentIndex, getOgManifest, slugFromPathname, resolveSlugCaseInsensitive, injectMetaTags, getPrerenderFragment, injectPrerender } from "./meta"
 import { handleAuthMe, handleUpdateProfile, handleAvatarUpload, handleAvatar, handleRegister } from "./auth"
 import { handleSubmit, handleEdit, handleNew, handleBookmarks, handleLockStatus, handleUserProfile } from "./wiki"
@@ -157,6 +157,23 @@ async function dispatch(request: Request, env: Env, ctx: ExecutionContext, url: 
 }
 
 export default {
+  /**
+   * Daily (wrangler.toml [triggers]): one tiny query so Supabase's free tier,
+   * which pauses a project after a week without database activity, never
+   * takes logins down again (it did on 2026-12-09). Failure is logged, loudly.
+   */
+  async scheduled(_event: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+    ctx.waitUntil((async () => {
+      try {
+        const res = await supabaseRest(env, "profiles?select=id&limit=1")
+        if (!res.ok) console.error(`[keepalive] Supabase answered ${res.status}: ${(await res.text()).slice(0, 200)}`)
+        else console.log("[keepalive] Supabase is awake")
+      } catch (err) {
+        console.error("[keepalive] Supabase unreachable (paused?):", err)
+      }
+    })())
+  },
+
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url)
     const origin = request.headers.get("Origin")

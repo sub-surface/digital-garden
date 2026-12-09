@@ -54,6 +54,10 @@ custom_domain = true
 pattern = "music.subsurfaces.net"
 custom_domain = true
 
+# Daily keep-alive: Supabase's free tier pauses idle projects (src/worker/index.ts scheduled()).
+[triggers]
+crons = ["17 6 * * *"]
+
 [[send_email]]
 name = "EMAIL"
 

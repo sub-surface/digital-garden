@@ -25,7 +25,8 @@ export function useHotkeys() {
 
       // Ctrl/Cmd+P or K — the prompt, from anywhere (even inside a field).
       // Pressed again while the prompt is up, it closes.
-      const key = e.key.toLowerCase()
+      // Password-manager autofill fires keydown events with no `key` at all.
+      const key = (e.key ?? "").toLowerCase()
       if ((e.ctrlKey || e.metaKey) && !e.altKey && (key === "p" || key === "k")) {
         e.preventDefault()
         store.toggleDock("prompt")

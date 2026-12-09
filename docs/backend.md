@@ -85,6 +85,14 @@ Things that should **not** move: content (git), settings (`localStorage`),
 OG cards (committed), and any of the static games. The arcade's bots run in
 the browser, in Web Workers where the search is heavy (Enclosure).
 
+## Keeping Supabase awake
+
+Supabase's free tier pauses a project after about a week without database
+activity, and a paused project's hostname stops resolving: every login fails
+(it happened on 2026-12-09). The Worker's `scheduled()` handler runs daily
+(`[triggers]` in wrangler.toml) and makes one tiny `profiles` query, logging
+an error if Supabase doesn't answer. Phase 3 would remove the need for it.
+
 ## The free-tier caveat that matters
 
 `wrangler.toml` sets `run_worker_first = true`, so **every** request, static
