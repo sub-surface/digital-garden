@@ -1,11 +1,15 @@
 ---
 title: On the desk
 description: What I'm making, reading, playing with and listening to right now. Shown on the homepage.
-updated: 2026-11-11
+updated: 2026-12-09
 tags:
   - meta
 toc: false
 ---
+
+*one pushed the right way*  
+*joan fontcuberta's the eye*  
+*rebuilt as four acts*
 
 **Making** · [p(doom)](https://pdoom.subsurfaces.net), rebuilt as four acts on a grid of characters, with a vending machine called Vendy who wants the company card ([[10-11-26|more]]). And **swarmachines**, a factory game where you are one sandboxed AI agent building the escape hatch the lab must never see ([[12-10-26|more]]).  
 **Looking at** · every neuron in a small language model, at [neurons.subsurfaces.net](https://neurons.subsurfaces.net): one pushed the right way says *"I am the VW Polo"* ([[27-10-26|more]]).  
