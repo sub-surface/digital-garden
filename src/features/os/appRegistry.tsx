@@ -68,7 +68,7 @@ const SolitaireApp = lazy(() =>
 
 const closeMenus = (win: OSWindow): OSMenu[] => [{
   label: "File",
-  items: [{ label: "Close", onSelect: () => useOS.getState().closeWindow(win.id) }],
+  items: [{ label: "Close", onSelect: () => useOS.getState().requestClose(win.id) }],
 }]
 
 const browserMenus = (win: OSWindow): OSMenu[] => [
@@ -80,7 +80,7 @@ const browserMenus = (win: OSWindow): OSMenu[] => [
         onSelect: () => window.open(`https://subsurfaces.net/${win.args.slug}`, "_blank", "noopener"),
         separatorAfter: true,
       },
-      { label: "Close", onSelect: () => useOS.getState().closeWindow(win.id) },
+      { label: "Close", onSelect: () => useOS.getState().requestClose(win.id) },
     ],
   },
   {
@@ -132,7 +132,7 @@ const explorerMenus = (win: OSWindow): OSMenu[] => [
         }),
         separatorAfter: true,
       },
-      { label: "Close", onSelect: () => useOS.getState().closeWindow(win.id) },
+      { label: "Close", onSelect: () => useOS.getState().requestClose(win.id) },
     ],
   },
   { label: "View", items: [{ label: "Refresh", onSelect: () => useOS.getState().focusWindow(win.id) }] },

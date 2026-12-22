@@ -1,6 +1,6 @@
 ```dataviewjs
 // NYT Top 5 headlines – needs your NYT API key (https://developer.nytimes.com/)
-const apiKey = "A5HryyNfw4R5mKw1Vc207Tms05T41Ak9";
+const apiKey = "YOUR_NYT_API_KEY";
 
 const url = `https://api.nytimes.com/svc/topstories/v2/home.json?api-key=${apiKey}`;
 

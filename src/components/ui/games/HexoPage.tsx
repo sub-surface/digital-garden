@@ -2,7 +2,8 @@ import { useState, useMemo, useRef, useCallback, useEffect } from "react"
 import { initialState, placeStone, botMove, key, stonesLeft, type HexoState } from "@/lib/hexo"
 import styles from "./HexoPage.module.scss"
 import { useProgramHost } from "@/rooms/programHost"
-import { ignoreGameKey } from "./gameUtils"
+import { hexStep, isArrow } from "@/lib/hexnav"
+import { SR_ONLY, ignoreGameKey } from "./gameUtils"
 import { sfx } from "@/lib/sfx"
 
 // The three axes of the hex lattice, for threat-finding.
@@ -109,6 +110,8 @@ function HexoBoard({ state, onPlace, annotations, setAnnotations, wide, premoves
   const [pan, setPan] = useState({ x: 0, y: 0 })
   const [zoom, setZoom] = useState(1)
   const [hover, setHover] = useState<string | null>(null)
+  // The keyboard's place on the board; shown from the first arrow until focus leaves.
+  const [cursor, setCursor] = useState<string | null>(null)
   const svgRef = useRef<SVGSVGElement>(null)
   // Live mirrors for the wheel handler, so it can compose zoom + pan without
   // calling setPan from inside a setZoom updater (updaters must be pure —
@@ -269,6 +272,37 @@ function HexoBoard({ state, onPlace, annotations, setAnnotations, wide, premoves
     return () => svg.removeEventListener("wheel", onWheel)
   }, [vbW, vbH, cx0, cy0])
 
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return
+    if (isArrow(e.key)) {
+      e.preventDefault()
+      const on = new Set(cells.map((c) => c.k))
+      const [q, r] = (cursor ?? state.lastPlaced.at(-1) ?? key(0, 0)).split(",").map(Number)
+      // The first press only shows where the cursor is.
+      const to = cursor === null ? [q, r] as const : hexStep(q, r, e.key, (a, b) => on.has(key(a, b)))
+      if (!to) return
+      setCursor(key(to[0], to[1]))
+      // Bring it into view if the board has been dragged or has outgrown the frame.
+      const { x, y } = hexToPixel(to[0], to[1])
+      const edge = HEX_SIZE * 2 * zoom
+      const into = (at: number, size: number) => (at < edge ? edge - at : at > size - edge ? size - edge - at : 0)
+      setPan({ x: pan.x + into(cx0 + pan.x + x * zoom, vbW), y: pan.y + into(cy0 + pan.y + y * zoom, vbH) })
+    } else if ((e.key === "Enter" || e.key === " ") && cursor) {
+      e.preventDefault()
+      const [q, r] = cursor.split(",").map(Number)
+      onPlace(q, r)
+    }
+  }
+  const ownerName = (p: 1 | 2) => (p === 1 ? "X" : "O")
+  const cursorLabel = () => {
+    if (!cursor) return ""
+    const [q, r] = cursor.split(",").map(Number)
+    const owner = state.stones.get(cursor)
+    const what = owner ? ownerName(owner) : premoves.includes(cursor) ? "queued" : "empty"
+    const threat = !owner && threats?.get(cursor)
+    return `row ${r}, column ${q}: ${what}${threat ? `, ${ownerName(threat)} threatens here` : ""}`
+  }
+
   const winningSet = useMemo(() => new Set(state.winningLine ?? []), [state.winningLine])
   const lastSet = useMemo(() => new Set(state.lastPlaced), [state.lastPlaced])
 
@@ -283,10 +317,17 @@ function HexoBoard({ state, onPlace, annotations, setAnnotations, wide, premoves
     )
 
   return (
+    <>
+    <span style={SR_ONLY} aria-live="polite">{cursorLabel()}</span>
     <svg
       ref={svgRef}
       className={styles.board}
       viewBox={`0 0 ${vbW} ${vbH}`}
+      role="application"
+      aria-label="HeXO board. Arrow keys move, Enter places a stone."
+      tabIndex={0}
+      onKeyDown={onKeyDown}
+      onBlur={() => setCursor(null)}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
@@ -314,6 +355,7 @@ function HexoBoard({ state, onPlace, annotations, setAnnotations, wide, premoves
               {threat && <polygon points={hexPoints(x, y)} className={styles.threat} data-p={threat} />}
               {isHighlight && <polygon points={hexPoints(x, y)} className={styles.highlight} />}
               {isLast && !isWin && <polygon points={hexPoints(x, y)} className={styles.lastMove} />}
+              {cursor === k && <polygon points={hexPoints(x, y)} className={styles.cursor} />}
               {owner ? (
                 // keyed by owner so a new stone mounts (and pops in) once
                 <g key={`s${owner}`} className={styles.stoneIn}>
@@ -344,6 +386,7 @@ function HexoBoard({ state, onPlace, annotations, setAnnotations, wide, premoves
         })}
       </g>
     </svg>
+    </>
   )
 }
 
@@ -409,7 +452,9 @@ export function HexoPage() {
   }, [vsBot, state, premoves, advance])
   useEffect(() => { if (state.winner !== null) { setPremoves([]); sfx.play(vsBot ? (state.winner === 1 ? "win" : "lose") : "win") } }, [state.winner, vsBot])
 
+  const recorded = useRef(false)
   const newGame = useCallback(() => {
+    recorded.current = false
     setPremoves([])
     setGame({ cur: initialState(), past: [] })
     setAnnotations({ highlights: new Set(), arrows: [] })
@@ -426,11 +471,11 @@ export function HexoPage() {
       return { cur, past }
     })
   }, [vsBot])
-  // A game against the bot that's taken back after its end isn't counted twice.
-  const recorded = useRef<HexoState | null>(null)
+  // One game, one result: taking back the end and finishing again doesn't count
+  // twice (or turn a loss into a win).
   useEffect(() => {
-    if (!vsBot || state.winner === null || recorded.current === state) return
-    recorded.current = state
+    if (!vsBot || state.winner === null || recorded.current) return
+    recorded.current = true
     const r = readRec()
     r[state.winner === 1 ? 0 : 1]++
     try { localStorage.setItem(REC_KEY, r.join("-")) } catch { /* storage blocked */ }
@@ -536,7 +581,8 @@ export function HexoPage() {
             pan, scroll to zoom. Right-click a cell to highlight it, right-drag to draw an
             arrow. Click during the bot&rsquo;s turn to queue your next two stones. Shaded cells
             are threats: a side could win through them next turn. U takes back your last turn,
-            N starts again, T hides the threats.
+            N starts again, T hides the threats. By keyboard: Tab to the board, arrows to
+            move, Enter to place.
           </p>
         </div>
       </div>

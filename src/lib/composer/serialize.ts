@@ -8,7 +8,7 @@
  * test and in the Worker as well as the browser.
  */
 
-import type { Plate } from "./types"
+import { PEN_ROLES, type Plate } from "./types"
 import { realizeNode } from "./realize"
 
 const ALPHA = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
@@ -52,13 +52,59 @@ export function encodePlate(plate: Plate): string {
   return "1" + bytesToB64(new TextEncoder().encode(JSON.stringify(slim)))
 }
 
+// ─── What a code may hold ────────────────────────────────────────────────────
+// A code is whatever someone put in a link, and the plate it describes is drawn
+// as SVG markup in the site's own origin. So it's checked field by field, and
+// anything that isn't a plate this app could have made is refused whole.
+
+type Obj = Record<string, unknown>
+const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v)
+const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v)
+const isStr = (v: unknown, max = 200): v is string => typeof v === "string" && v.length <= max
+const isRole = (v: unknown) => (PEN_ROLES as unknown[]).includes(v)
+const isBox = (v: unknown) => isObj(v) && [v.x, v.y, v.w, v.h].every(isNum)
+const listOf = (v: unknown, max: number, ok: (item: Obj) => boolean) =>
+  Array.isArray(v) && v.length <= max && v.every((item) => isObj(item) && ok(item))
+const valuesAre = (v: unknown, ok: (value: unknown) => boolean) => isObj(v) && Object.values(v).every(ok)
+const isPlain = (v: unknown) => isNum(v) || isStr(v, 2000) || typeof v === "boolean"
+
+/** A hex, a colour word, or a colour function: the accent palette reads its
+ * colours from the site's CSS, so they aren't always hex. Never url(). */
+const COLOR = /^(?:#[0-9a-f]{3,8}|[a-z]{3,24}|(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix)\([a-z0-9\s.,%#/()+-]{1,100}\))$/i
+export function isSafeColor(v: unknown): v is string {
+  return isStr(v, 120) && COLOR.test(v) && !/url/i.test(v)
+}
+
+function isPlate(v: unknown): v is Plate {
+  if (!isObj(v) || v.version !== 1) return false
+  const { palette, ratio, post, meta } = v
+  return (
+    isStr(v.seed) && isNum(v.salt) && isStr(v.archetype) && isStr(v.era) &&
+    Array.isArray(ratio) && ratio.length === 2 && ratio.every((n) => isNum(n) && n > 0 && n <= 1000) &&
+    isObj(palette) && isStr(palette.id) && isStr(palette.name) &&
+    (palette.source === "named" || palette.source === "accent") &&
+    listOf(palette.pens, 16, (p) => isRole(p.role) && isSafeColor(p.color) && isStr(p.name)) &&
+    listOf(v.nodes, 1000, (n) =>
+      isStr(n.id) && isStr(n.motif) && isRole(n.penRole) && isBox(n.box) && isNum(n.seed) && isNum(n.z) &&
+      (n.rotation === undefined || isNum(n.rotation)) && valuesAre(n.params, isPlain)) &&
+    listOf(v.connectors, 2000, (c) =>
+      isStr(c.id) && isStr(c.from) && isStr(c.to) && isStr(c.route) && isRole(c.penRole) &&
+      (c.label === undefined || isStr(c.label, 2000)) && (c.params === undefined || valuesAre(c.params, isNum))) &&
+    listOf(v.apparatus, 200, (a) =>
+      isStr(a.id) && isStr(a.kind) && isRole(a.penRole) &&
+      (a.box === undefined || isBox(a.box)) && (a.data === undefined || isObj(a.data))) &&
+    isObj(post) && [post.inkBias, post.contrast, post.handJitter, post.lineWeight].every(isNum) &&
+    isObj(meta) && isStr(meta.createdWith) && (meta.title === undefined || isStr(meta.title, 2000))
+  )
+}
+
 /** Reconstruct a plate from its URL code, re-realizing anchors. Returns null on any error. */
 export function decodePlate(code: string): Plate | null {
   try {
     if (code[0] !== "1") return null
     const json = new TextDecoder().decode(b64ToBytes(code.slice(1)))
-    const plate = JSON.parse(json) as Plate
-    if (plate.version !== 1 || !Array.isArray(plate.nodes)) return null
+    const plate: unknown = JSON.parse(json)
+    if (!isPlate(plate)) return null
     plate.nodes = plate.nodes.map((n) => ({ ...n, anchors: realizeNode(n, plate.seed).anchors }))
     return plate
   } catch {

@@ -10,7 +10,7 @@ import { CARD_DESCRIPTION_LIMIT } from "@/lib/daily-art"
 import { fullTitle, type DailyDoc } from "@/lib/daily-source"
 import { lineDiff, sinceLabel, voiceNotes, type DiffLine } from "./desk"
 import { renderCard, type RenderedCard } from "./card"
-import type { DraftMedia } from "./useDailyDraft"
+import { CommitStopped, type DraftMedia } from "./useDailyDraft"
 import s from "./Write.module.scss"
 
 export function Diff({ lines }: { lines: DiffLine[] }) {
@@ -41,12 +41,14 @@ export function Diff({ lines }: { lines: DiffLine[] }) {
 }
 
 // ── commit ──
+/** `held`: images left in the desk because the note is kept back. */
+interface CommitResult { url: string; commit: string; images: string[]; held?: string[] }
 interface CommitProps {
   doc: DailyDoc
   source: string
   repoSource: string | null
   media: DraftMedia[]
-  onCommit: (images?: { card: string; plate: string }) => Promise<{ url: string; commit: string; images: string[] }>
+  onCommit: (images?: { card: string; plate: string }) => Promise<CommitResult>
   onCardShown?: (url: string) => void
 }
 
@@ -54,7 +56,7 @@ export function CommitPanel({ doc, source, repoSource, media, onCommit }: Commit
   const [card, setCard] = useState<RenderedCard | null>(null)
   const [cardError, setCardError] = useState<string | null>(null)
   const [step, setStep] = useState<"idle" | "committing" | "done" | "error">("idle")
-  const [result, setResult] = useState<{ url: string; commit: string; images: string[] } | null>(null)
+  const [result, setResult] = useState<CommitResult | null>(null)
   const [error, setError] = useState<string | null>(null)
   const { fields } = doc
 
@@ -74,8 +76,10 @@ export function CommitPanel({ doc, source, repoSource, media, onCommit }: Commit
     { ok: Boolean(fields.headline.trim()), text: fields.headline.trim() ? "a headline" : "no headline yet", warn: true },
     { ok: Boolean(fields.description.trim()), text: fields.description.trim() ? `a description${fields.description.length > CARD_DESCRIPTION_LIMIT ? " (the card will cut it)" : ""}` : "no description: the logbook and link previews show nothing", warn: true },
     { ok: doc.body.trim().length > 0, text: doc.body.trim() ? "some prose" : "no prose" },
-    { ok: fields.public, text: fields.public ? "published (public: true)" : "kept back (public: false): committed, not shown", warn: true },
-    { ok: Boolean(card), text: card ? "card + plate drawn" : cardError ? `card failed (${cardError}): commits without one` : "drawing the card…", warn: true },
+    { ok: fields.public, text: fields.public ? "published (public: true)" : "kept back (public: false): not on the site, but its text is readable in the public repo", warn: true },
+    fields.public
+      ? { ok: Boolean(card), text: card ? "card + plate drawn" : cardError ? `card failed (${cardError}): commits without one` : "drawing the card…", warn: true }
+      : { ok: true, text: "no card until it's published" },
   ]
   const lines = useMemo(() => lineDiff(repoSource ?? "", source), [repoSource, source])
   const changed = lines.some((l) => l.op !== "same")
@@ -84,11 +88,11 @@ export function CommitPanel({ doc, source, repoSource, media, onCommit }: Commit
     setStep("committing")
     setError(null)
     try {
-      const r = await onCommit(card ? { card: card.card, plate: card.plate } : undefined)
+      const r = await onCommit(card && fields.public ? { card: card.card, plate: card.plate } : undefined)
       setResult(r)
       setStep("done")
     } catch (e) {
-      setError(apiErrorMessage(e, "Commit failed: is the network there?"))
+      setError(e instanceof CommitStopped ? e.message : apiErrorMessage(e, "Commit failed: is the network there?"))
       setStep("error")
     }
   }
@@ -96,17 +100,21 @@ export function CommitPanel({ doc, source, repoSource, media, onCommit }: Commit
   return (
     <div className={s.panel}>
       <h2>Commit</h2>
-      <p className={s.hint}>One commit to master: the note{used.length ? `, ${used.length} image${used.length > 1 ? "s" : ""}` : ""}, its card and plate. Cloudflare deploys it in a few minutes. Afterwards, <code>git pull</code> before you open the day in Obsidian.</p>
+      <p className={s.hint}>{fields.public
+        ? <>One commit to master: the note{used.length ? `, ${used.length} image${used.length > 1 ? "s" : ""}` : ""}, its card and plate.</>
+        : <>One commit to master: the note's text alone.{used.length ? " Its images stay in the desk until it's published." : ""}</>} Cloudflare deploys it in a few minutes. Afterwards, <code>git pull</code> before you open the day in Obsidian.</p>
       {card?.previewUrl
         ? <img className={s.cardFull} src={card.previewUrl} width={1200} height={630} alt="The OG card" />
         : <div className={s.cardFull} data-pending>{cardError ? "no card" : "drawing…"}</div>}
       <ul className={s.checks}>
         {checks.map((c) => <li key={c.text} data-ok={c.ok || undefined} data-warn={(!c.ok && c.warn) || undefined}>{c.text}</li>)}
-        {used.map((m) => <li key={m.name} data-ok>content/Media/{m.name}</li>)}
+        {used.map((m) => <li key={m.name} data-ok>{fields.public ? `content/Media/${m.name}` : `${m.name} (waits in the desk)`}</li>)}
       </ul>
       {repoSource !== null && <details className={s.changes}><summary>{changed ? "changes against master" : "same as master"}</summary>{changed && <Diff lines={lines} />}</details>}
       {step === "done" && result
-        ? <p className={s.done}>Committed <a href={result.url} target="_blank" rel="noreferrer">{result.commit.slice(0, 7)}</a>. It will be live after the deploy.</p>
+        ? <p className={s.done}>Committed <a href={result.url} target="_blank" rel="noreferrer">{result.commit.slice(0, 7)}</a>. {result.held?.length
+          ? `${result.held.length} image${result.held.length > 1 ? "s" : ""} stayed in the desk: publish from here, or they won't be on master.`
+          : fields.public ? "It will be live after the deploy." : "It isn't shown on the site."}</p>
         : <button type="button" className={s.primary} disabled={step === "committing" || !source.trim() || (!changed && repoSource !== null)} onClick={go}>
           {step === "committing" ? "Committing…" : !changed && repoSource !== null ? "Nothing to commit" : "Commit to master"}
         </button>}

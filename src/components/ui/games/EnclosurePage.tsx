@@ -5,7 +5,7 @@ import {
 } from "@/lib/enclosure"
 import { planTurn, rng, type BotLevel, type Plan } from "@/lib/enclosure-bot"
 import { GameCabinet } from "./GameCabinet"
-import { ignoreGameKey, writeStored } from "./gameUtils"
+import { SR_ONLY, ignoreGameKey, writeStored } from "./gameUtils"
 import { useTween } from "./useTween"
 import { sfx } from "@/lib/sfx"
 import styles from "./EnclosurePage.module.scss"
@@ -108,7 +108,10 @@ export function EnclosurePage() {
   const humanSideRef = useRef(humanSide)
   humanSideRef.current = humanSide
 
+  /** This game's result is in the record; only a new game clears it. */
+  const tallied = useRef(false)
   const restart = useCallback((b: Board = board, o: Opponent = opponent, side: Player = humanSide) => {
+    tallied.current = false
     drop()
     setGame(newGame(BOARDS[b].cfg))
     setGameId((n) => n + 1)
@@ -150,17 +153,16 @@ export function EnclosurePage() {
     return () => { cancelled = true; timers.forEach(clearTimeout); drop(); setThinking(false) }
   }, [gameId, game.turn, game.toMove, game.done, isBot, vs, ask, drop])
 
-  // ── tally the result once per game ──
-  const tallied = useRef(-1)
+  // ── tally the result once per game (undoing the end and finishing again isn't another) ──
   useEffect(() => {
-    if (!game.done || !vs || tallied.current === gameId) return
-    tallied.current = gameId
+    if (!game.done || !vs || tallied.current) return
+    tallied.current = true
     const r = readRecord(vs, board)
     const winner = game.result === "Draw" ? null : game.result === "Blue" ? BLUE : RED
     r[winner === null ? 2 : winner === humanSide ? 0 : 1]++
     writeStored(recordKey(vs, board), r.join("-"))
     setRecord(r)
-  }, [game.done, game.result, gameId, vs, board, humanSide])
+  }, [game.done, game.result, vs, board, humanSide])
 
   // ── a human move ──
   const play = useCallback((m: Move) => {
@@ -315,7 +317,48 @@ export function EnclosurePage() {
     sfx.play("click")
   }
 
+  /** Draw (or queue) the wall from one node to another, if it can be. */
+  const wall = (from: Pt | null, p: Pt): boolean => {
+    if (!from || samePt(p, from)) return false
+    if (premoving) {
+      if (!targets.get(pk(p))) return false
+      queue({ a: from, b: p })
+      return true
+    }
+    if (!check(game, { a: from, b: p }).ok) return false
+    play({ a: from, b: p })
+    return true
+  }
+
+  // ── keyboard: arrows move over the lattice, Enter does what a tap would ──
+  const [cursor, setCursor] = useState<Pt | null>(null)
+  const onBoardKey = (e: React.KeyboardEvent) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return
+    const by = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key]
+    if (by) {
+      e.preventDefault()
+      // The first press shows the cursor: on the node in hand, or one of yours.
+      const start = sel ?? lattice.find((p) => mine(p)) ?? [0, 0]
+      const to: Pt = cursor
+        ? [Math.max(-R, Math.min(R, cursor[0] + by[0])), Math.max(-R, Math.min(R, cursor[1] + by[1]))]
+        : start
+      setCursor(to)
+      setHover(to) // so the line below says what a wall there would do
+    } else if ((e.key === "Enter" || e.key === " ") && cursor) {
+      e.preventDefault()
+      if (!canAct || wall(sel, cursor)) return
+      setSel(!samePt(cursor, sel) && mine(cursor) ? cursor : null)
+    }
+  }
+  const cursorLabel = () => {
+    if (!cursor) return ""
+    const o = game.nodes.get(pk(cursor))
+    const what = o === undefined ? "empty" : vs === null ? `${PLAYER_NAMES[o]}'s node` : o === humanSide ? "your node" : `${nameOf(o)}'s node`
+    return `column ${cursor[0]}, row ${cursor[1]}: ${what}${samePt(cursor, sel) ? ", picked up" : ""}`
+  }
+
   const onPointerDown = (e: React.PointerEvent) => {
+    if (cursor) setCursor(null)
     if (e.button === 2 && premoves.length) { setPremoves([]); setSel(null); return }
     if (!canAct || e.button !== 0) return
     svgRef.current?.setPointerCapture?.(e.pointerId)
@@ -331,9 +374,7 @@ export function EnclosurePage() {
     const p = pointAt(e)
     const from = selRef.current
     if (!p) { setSel(null); return }
-    if (premoving) {
-      if (from && !samePt(p, from) && targets.get(pk(p))) { queue({ a: from, b: p }); return }
-    } else if (from && !samePt(p, from) && check(game, { a: from, b: p }).ok) { play({ a: from, b: p }); return }
+    if (wall(from, p)) return
     if (samePt(p, from)) { if (samePt(d.wasSel, p)) setSel(null); return }
     setSel(mine(p) ? p : null)
   }
@@ -435,8 +476,11 @@ export function EnclosurePage() {
           onPointerUp={onPointerUp}
           onPointerLeave={() => setHover(null)}
           onPointerCancel={() => { down.current = null }}
-          role="img"
-          aria-label={`Enclosure board. ${statusLine}. Blue holds ${fmtArea(areas[0])}, Red holds ${fmtArea(areas[1])}.`}
+          role="application"
+          aria-label={`Enclosure board. Arrow keys move, Enter picks up a node and draws a wall. Blue holds ${fmtArea(areas[0])}, Red holds ${fmtArea(areas[1])}.`}
+          tabIndex={0}
+          onKeyDown={onBoardKey}
+          onBlur={() => { if (cursor) { setCursor(null); setHover(null) } }}
         >
           <rect x={-R - PAD} y={-R - PAD} width={2 * R + 2 * PAD} height={2 * R + 2 * PAD} className={styles.ground} />
 
@@ -495,7 +539,9 @@ export function EnclosurePage() {
           })}
           {last?.removed.map((p) => <circle key={`rm${pk(p)}-${game.moveCount}`} cx={p[0]} cy={p[1]} r={r(5.5)} className={styles.lost} />)}
           {sel && <circle cx={sel[0]} cy={sel[1]} r={r(10)} className={styles.sel} data-side={premoving ? humanSide : game.toMove} />}
+          {cursor && <rect x={cursor[0] - 0.4} y={cursor[1] - 0.4} width={0.8} height={0.8} rx={0.15} className={styles.cursor} vectorEffect="non-scaling-stroke" />}
         </svg>
+        <span style={SR_ONLY} aria-live="polite">{cursorLabel()}</span>
 
         <div className={styles.status} aria-live="polite">
           <span>{statusLine}{thought && !thinking && !game.done && vs && <em> · {BOT_NAME[vs].toLowerCase()} was {thought}</em>}</span>
@@ -521,7 +567,7 @@ export function EnclosurePage() {
               ? <> A player with no legal wall passes, and the game ends, scored as it stands, on a player&rsquo;s {cfg.passLimit === 3 ? "third" : `${cfg.passLimit}th`} pass in a row or as soon as neither side can move.</>
               : <> A player with no legal wall passes; if neither can move, the remaining turns are scored as they stand.</>}</li>
           </ol>
-          <p>Drag from a node, or tap a node then a target. While the bot thinks you can queue your next two walls the same way; each is checked when it lands, and right-click or Esc clears them. Esc puts a node down; U takes back your last wall.</p>
+          <p>Drag from a node, or tap a node then a target. While the bot thinks you can queue your next two walls the same way; each is checked when it lands, and right-click or Esc clears them. Esc puts a node down; U takes back your last wall. By keyboard: Tab to the board, arrows to move, Enter to pick up a node and again to draw.</p>
         </details>
       </div>
     </GameCabinet>

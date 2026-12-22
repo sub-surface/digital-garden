@@ -1,6 +1,6 @@
 import { Env, RouteCtx } from "./types"
-import { jsonResponse } from "./lib"
-import { broadcastMessage, insertMessage } from "./chat"
+import { jsonResponse, readJson, siteDb } from "./lib"
+import { MAX_MESSAGE_CHARS, botUserId, broadcastMessage, insertMessage, isLiveRoom } from "./chat"
 import { PERSONAS, generateReply, type PersonaId } from "../features/boot/chatbot"
 
 /** Concurrency lock: room_id -> timestamp (ms) of the last started debate. */
@@ -50,13 +50,14 @@ function resolvePersona(query: string): PersonaId | null {
 async function insertBotMessage(
   env: Env,
   roomId: string,
-  userId: string,
+  invokerId: string,
   username: string,
   nameColor: string,
   body: string
 ) {
   const message = await insertMessage(env, {
-    room_id: roomId, user_id: userId, body: body.trim(), reply_to: null,
+    // Under the bot's own id, never the invoker's (see botUserId).
+    room_id: roomId, user_id: botUserId(invokerId), body: body.trim().slice(0, MAX_MESSAGE_CHARS), reply_to: null,
     username, name_color: nameColor, avatar_url: null,
   })
   await broadcastMessage(env, message)
@@ -73,20 +74,22 @@ export async function handleChatCommand({ request, env, auth, waitUntil }: Route
   }
 
   // Ban check: enforced for every authed write by the dispatcher.
-  let payload: { room_id?: string; command?: string; args?: string[] }
-  try {
-    payload = await request.json()
-  } catch {
-    return jsonResponse({ error: "Invalid JSON body" }, 400)
-  }
+  const payload = await readJson<{ room_id: unknown; command: unknown; args: unknown }>(request)
+  if (payload instanceof Response) return payload
 
-  const roomId = payload.room_id?.trim()
-  const command = payload.command?.trim().toLowerCase()
-  const args = (payload.args ?? []).map((a) => a.trim()).filter(Boolean)
-
+  const roomId = typeof payload.room_id === "string" ? payload.room_id.trim() : ""
+  const command = typeof payload.command === "string" ? payload.command.trim().toLowerCase() : ""
   if (!roomId || !command) {
     return jsonResponse({ error: "room_id and command required" }, 400)
   }
+  // The same limits as a message somebody types: what's said here is stored and broadcast too.
+  const given = payload.args ?? []
+  if (!Array.isArray(given) || !given.every((a): a is string => typeof a === "string")) {
+    return jsonResponse({ error: "args must be a list of strings" }, 400)
+  }
+  if (given.reduce((n, a) => n + a.length + 1, 0) > MAX_MESSAGE_CHARS) return jsonResponse({ error: "Message too long" }, 400)
+  const args = given.map((a) => a.trim()).filter(Boolean)
+  if (!(await isLiveRoom(siteDb(env), roomId))) return jsonResponse({ error: "No such room" }, 404)
 
   // 1. /debate <a> <b> [topic]
   if (command === "debate") {

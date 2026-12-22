@@ -15,6 +15,10 @@ export function addSecurityHeaders(headers: Headers) {
     "media-src 'self' blob: https:",
     "worker-src 'self' blob:",
     "frame-ancestors 'none'",
+    // Should any markup ever be injected, its forms can't post elsewhere and it
+    // can't re-point the page's relative URLs.
+    "form-action 'self'",
+    "base-uri 'self'",
   ].join("; "))
   headers.set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
   headers.set("Cross-Origin-Opener-Policy", "same-origin")

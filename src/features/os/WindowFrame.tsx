@@ -32,7 +32,7 @@ export function WindowFrame({ win, icon, focused, bounds, menus, status, childre
   // re-renders on every store change (each focus click used to re-render
   // every open window and its live document).
   const focusWindow = useOS((s) => s.focusWindow)
-  const closeWindow = useOS((s) => s.closeWindow)
+  const requestClose = useOS((s) => s.requestClose)
   const toggleMinimize = useOS((s) => s.toggleMinimize)
   const toggleMaximize = useOS((s) => s.toggleMaximize)
   const toggleShade = useOS((s) => s.toggleShade)
@@ -125,7 +125,7 @@ export function WindowFrame({ win, icon, focused, bounds, menus, status, childre
             </button>
             <button
               className={styles.titleBtn}
-              onClick={() => closeWindow(win.id)}
+              onClick={() => requestClose(win.id)}
               onPointerDown={(e) => e.stopPropagation()}
               onDoubleClick={(e) => e.stopPropagation()}
               aria-label={`Close ${win.title}`}

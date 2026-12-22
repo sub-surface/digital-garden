@@ -1,5 +1,4 @@
-import { Env, AuthUser, ProfileData } from "./types"
-import { hashApiKey } from "./keys"
+import { Env, AuthUser, BanProfile, ProfileData } from "./types"
 
 // ─── CORS ────────────────────────────────────────────────────────────────────
 // Auth is Bearer-header based (no cookies), so CORS is about not handing API
@@ -141,6 +140,15 @@ export function supabaseRest(env: Env, path: string, method = "GET", body?: unkn
   })
 }
 
+/** Keys are stored only as this. */
+export async function hashApiKey(key: string): Promise<string> {
+  const data = new TextEncoder().encode(key)
+  const hashBuffer = await crypto.subtle.digest("SHA-256", data)
+  return Array.from(new Uint8Array(hashBuffer))
+    .map(b => b.toString(16).padStart(2, "0"))
+    .join("")
+}
+
 // ─── Auth (with in-isolate caching) ─────────────────────────────────────────
 // Every authenticated request used to pay 2 serial Supabase round trips
 // (auth/v1/user + profiles). Cache the resolved AuthUser per bearer token for
@@ -171,6 +179,36 @@ export function invalidateAuthCache(userId: string) {
   for (const [token, entry] of authCache) {
     if (entry.user?.id === userId) authCache.delete(token)
   }
+}
+
+/** Fails CLOSED: if the ban state can't be read, the caller's write is refused
+ * (thrown → dispatcher 500 with requestId) rather than silently allowed. */
+export async function checkBanStatus(env: Env, userId: string): Promise<{ banned: boolean; reason?: string }> {
+  const res = await supabaseRest(env, `profiles?id=eq.${userId}&select=ban_type,ban_expires_at,ban_reason`)
+  if (!res.ok) throw new Error(`ban status lookup failed: ${res.status}`)
+  const rows = await res.json<BanProfile[]>()
+  const profile = rows[0]
+  if (!profile || !profile.ban_type || profile.ban_type === "none") return { banned: false }
+  if (profile.ban_type === "temporary" && profile.ban_expires_at) {
+    if (new Date(profile.ban_expires_at) <= new Date()) return { banned: false }
+  }
+  return { banned: true, reason: profile.ban_reason ?? undefined }
+}
+
+export interface NamedProfile { id: string; username: string; role: string }
+
+/** Everyone whose username matches, ignoring case (chatter pages match names
+ * that way too, so `Abbas` and `abbas` must be one person). Null when Supabase
+ * couldn't answer: callers must not read that as "nobody has it". */
+export async function profilesNamed(env: Env, username: string): Promise<NamedProfile[] | null> {
+  const res = await supabaseRest(env, `profiles?username=ilike.${encodeURIComponent(username)}&select=id,username,role`)
+  if (!res.ok) {
+    console.error(`[upstream] username lookup: ${res.status} ${(await res.text().catch(() => "")).slice(0, 300)}`)
+    return null
+  }
+  // ilike treats _ % and * as wildcards; only a real match counts.
+  const want = username.toLowerCase()
+  return (await res.json<NamedProfile[]>()).filter((p) => p.username?.toLowerCase() === want)
 }
 
 export async function buildAuthUser(env: Env, userId: string, email: string | null): Promise<AuthUser | null> {
@@ -237,8 +275,8 @@ export async function verifyAuth(
   const apiKeyRaw = token.startsWith("sk_") ? token.slice(3) : token
   const keyHash = await hashApiKey(apiKeyRaw)
   const keyRow = await siteDb(env)
-    .prepare("SELECT user_id FROM api_keys WHERE key_hash = ? AND revoked_at IS NULL")
-    .bind(keyHash).first<{ user_id: string }>()
+    .prepare("SELECT id, user_id FROM api_keys WHERE key_hash = ? AND revoked_at IS NULL")
+    .bind(keyHash).first<{ id: string; user_id: string }>()
   if (!keyRow) {
     cacheSet(token, null)
     return null
@@ -250,7 +288,12 @@ export async function verifyAuth(
     .bind(nowIso(), keyHash).run().catch((e) => console.error("[auth] api-key last_used_at update failed:", e))
   if (waitUntil) waitUntil(touch)
 
-  const authUser = await buildAuthUser(env, keyRow.user_id, null)
-  if (authUser) cacheSet(token, authUser)
+  const user = await buildAuthUser(env, keyRow.user_id, null)
+  if (!user) return null
+  // A key never carries admin power, whoever made it: one leaked from a chat bot
+  // must not be able to commit to master, read emails or mint more keys. Capping
+  // the role covers every check, in the route table and inside handlers alike.
+  const authUser: AuthUser = { ...user, role: user.role === "admin" ? "editor" : user.role, apiKeyId: keyRow.id }
+  cacheSet(token, authUser)
   return authUser
 }

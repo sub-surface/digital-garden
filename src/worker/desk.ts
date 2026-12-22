@@ -67,6 +67,10 @@ export async function handleDeskPut(ctx: RouteCtx): Promise<Response> {
  * POST /api/desk/capture { title, text? } → { commit, path }: a new seedling
  * in content/Seedlings/ (src/lib/seedling.ts). Never overwrites: a title
  * that's taken is a 409, and the path is built here from the title alone.
+ *
+ * `private: true` keeps a seedling off the site, not off the internet: this
+ * commits to a public repository, where anyone can read it. The prompt says so
+ * every time (siteCommands.ts).
  */
 export async function handleDeskCapture(ctx: RouteCtx): Promise<Response> {
   const body = await readJson<{ title: unknown; text?: unknown }>(ctx.request)

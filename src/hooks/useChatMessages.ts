@@ -1,5 +1,6 @@
-import { useState, useEffect, useRef, useCallback } from "react"
+import { useState, useEffect, useLayoutEffect, useRef, useCallback } from "react"
 import { subscribeRoom } from "@/lib/chatLive"
+import { mergeLatest, withoutPurged, withReaction } from "@/lib/chatMessages"
 import { apiGet } from "@/lib/api"
 import type { ChatMessage } from "@/types/chat"
 
@@ -7,19 +8,12 @@ interface UseChatMessagesOpts {
   roomId: string
   accessToken: string
   currentUserId: string
-  currentUsername: string | null
-  currentAvatarUrl: string | null
   listRef?: React.RefObject<HTMLDivElement | null>
 }
 
-export function useChatMessages({
-  roomId,
-  accessToken,
-  currentUserId,
-  currentUsername,
-  currentAvatarUrl,
-  listRef,
-}: UseChatMessagesOpts) {
+interface Page { messages: ChatMessage[]; has_more: boolean }
+
+export function useChatMessages({ roomId, accessToken, currentUserId, listRef }: UseChatMessagesOpts) {
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [loading, setLoading] = useState(true)
   const [hasMore, setHasMore] = useState(false)
@@ -27,21 +21,27 @@ export function useChatMessages({
   const loadingMoreRef = useRef(false)
   const prevScrollHeightRef = useRef(0)
 
-  const fetchMessages = useCallback(async () => {
-    setLoading(true)
-    try {
-      const data = await apiGet<{ messages: ChatMessage[]; has_more: boolean }>(
-        `/api/chat/messages?room=${roomId}&limit=50`,
-        { token: accessToken },
-      )
-      setMessages((data.messages ?? []).reverse())
-      setHasMore(data.has_more ?? false)
-    } catch {
-      // Leave empty state (also covers a previously-unchecked non-2xx response)
-    } finally {
-      setLoading(false)
-    }
-  }, [roomId, accessToken])
+  // Supabase renews the token every hour or so. Requests use the latest, but a
+  // new one is no reason to fetch the room again and lose the reader's place.
+  const token = useRef(accessToken)
+  const shown = useRef(messages)
+  useLayoutEffect(() => { token.current = accessToken; shown.current = messages })
+  /** The room on screen: answers for one we've left are dropped. */
+  const room = useRef<string | null>(null)
+  /** Deleted while a page was on its way, so the page can't bring them back. */
+  const gone = useRef(new Set<string>())
+
+  /** Fetch the newest page and lay it over the list, without a loading state. */
+  const catchUp = useCallback(async () => {
+    const asked = new Set(shown.current.map((m) => m.id))
+    const data = await apiGet<Page>(`/api/chat/messages?room=${roomId}&limit=50`, { token: token.current })
+    if (room.current !== roomId) return
+    const page = (data.messages ?? []).reverse().filter((m) => !gone.current.has(m.id))
+    const whole = !data.has_more
+    const { keptOlder } = mergeLatest(shown.current, page, asked, whole)
+    setMessages((now) => mergeLatest(now, page, asked, whole).messages)
+    if (!keptOlder) setHasMore(data.has_more ?? false)
+  }, [roomId])
 
   const loadMore = useCallback(async () => {
     if (!hasMore || loadingMoreRef.current || messages.length === 0) return
@@ -50,24 +50,38 @@ export function useChatMessages({
     prevScrollHeightRef.current = listRef?.current?.scrollHeight ?? 0
     setLoadingMore(true)
     try {
-      const data = await apiGet<{ messages: ChatMessage[]; has_more: boolean }>(
+      const data = await apiGet<Page>(
         `/api/chat/messages?room=${roomId}&limit=50&before=${encodeURIComponent(oldest)}`,
-        { token: accessToken },
+        { token: token.current },
       )
-      setMessages((prev) => [...(data.messages ?? []).reverse(), ...prev])
+      if (room.current !== roomId) return
+      setMessages((prev) => {
+        const have = new Set(prev.map((m) => m.id))
+        return [...(data.messages ?? []).reverse().filter((m) => !have.has(m.id)), ...prev]
+      })
       setHasMore(data.has_more ?? false)
     } catch {
-      // Silently ignore load-more failure (also covers a previously-unchecked non-2xx response)
+      // Scrolling up again asks again.
+      prevScrollHeightRef.current = 0
     } finally {
       setLoadingMore(false)
       loadingMoreRef.current = false
     }
-  }, [hasMore, messages, roomId, accessToken, listRef])
+  }, [hasMore, messages, roomId, listRef])
 
   // Fetch initial messages when room changes
   useEffect(() => {
-    fetchMessages()
-  }, [fetchMessages])
+    room.current = roomId
+    gone.current = new Set()
+    shown.current = []
+    setMessages([])
+    setHasMore(false)
+    setLoading(true)
+    catchUp()
+      .catch((e) => console.warn("useChatMessages: could not load the room:", e))
+      .finally(() => { if (room.current === roomId) setLoading(false) })
+    return () => { room.current = null }
+  }, [roomId, catchUp])
 
   // Live updates for this room (one shared socket; see lib/chatLive).
   useEffect(() => {
@@ -80,33 +94,26 @@ export function useChatMessages({
           setMessages((prev) => prev.map((m) => (m.id === e.id ? { ...m, body: e.body, edited_at: e.edited_at } : m)))
           break
         case "delete":
+          gone.current.add(e.id)
           setMessages((prev) => prev.filter((m) => m.id !== e.id))
+          break
+        case "purge":
+          for (const id of e.ids) gone.current.add(id)
+          setMessages((prev) => withoutPurged(prev, e.ids, e.reactions))
           break
         case "reaction":
           // Our own reactions are applied locally when we make them.
           if (e.user_id === currentUserId) break
-          setMessages((prev) => prev.map((m) => {
-            if (m.id !== e.message_id) return m
-            const list = [...(m.reactions ?? [])]
-            const i = list.findIndex((r) => r.emote === e.emote)
-            if (e.op === "add") {
-              if (i >= 0) list[i] = { ...list[i], count: list[i].count + 1 }
-              else list.push({ emote: e.emote, count: 1, reacted: false })
-            } else if (i >= 0) {
-              const count = list[i].count - 1
-              if (count > 0) list[i] = { ...list[i], count }
-              else list.splice(i, 1)
-            }
-            return { ...m, reactions: list }
-          }))
+          setMessages((prev) => prev.map((m) => (m.id === e.message_id ? { ...m, reactions: withReaction(m.reactions, e.emote, e.op) } : m)))
           break
-        case "reconnected":
-          // Whatever arrived while the socket was down.
-          void fetchMessages()
+        case "connected":
+          // Whatever was said while the socket was down, or, the first time,
+          // between the room loading and the socket opening.
+          catchUp().catch((err) => console.warn("useChatMessages: catch-up failed:", err))
           break
       }
     })
-  }, [roomId, currentUserId, fetchMessages])
+  }, [roomId, currentUserId, catchUp])
 
   return {
     messages,

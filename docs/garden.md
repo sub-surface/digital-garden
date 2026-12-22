@@ -14,7 +14,7 @@ Feature reference for the main site. Outstanding work is in [`../ROADMAP.md`](..
 - `[[wikilinks]]` (aliases from frontmatter `aliases`; fragments stripped before slugging), `![[Note]]` / `![[Note#Section]]` transclusion (depth limit 2), `![[image]]`, Obsidian callouts (`> [!type]`), `[^n]` footnotes rendered as Roman-numeral sidenotes, telescopic text (`remark-telescopic`), KaTeX math (`$...$`, `$$...$$`).
 - MDX components registered in `MDXProvider.tsx` (and passed explicitly in `NoteBody`): `Query` (dataview-lite: `filter`, `sort`, `limit`, `display=list|grid|table`, layout pills), `BookCard`, `MovieCard`, `Gallery`, `PhotoAlbums`, `EmbedGraph` (BFS neighbourhood via `src/lib/graph-filter.ts`; `WikiGraph` is an alias defaulting to the wiki scope), `GameOfLife`, `OnThisDay`, `AsciiAvatar`, `Epigraph`, `WikiSubmitForm`, plus the wiki editorial set (`ChatterCard`, `ConceptCard`, `ChronicleCard`, `Clipping`, `Classifieds`, `BroadsheetColumns`, `FactionTree`, `MachineGod`, `Tape`, `WeighIn`, `ChuckleRating`).
 - Raw HTML in `.md` is compiled as JSX (`className`, not `class`).
-- Frontmatter extras: `image`/`cover`/`poster` (OG + header), `description`, `published`, `draft`, `private`, `date`, `layout`, `type`, `username` (chatter claim key), `aliases`.
+- Frontmatter extras: `image`/`cover`/`poster` (OG + header), `description`, `published`, `draft`, `private` (off the site, but the file is still public in the GitHub repo), `date`, `layout`, `type`, `username` (chatter claim key), `aliases`.
 - Feeds: `rss.xml` (Writing/ or `published: true`) and `wiki-rss.xml`; `sitemap.xml`; `robots.txt`.
 
 ## Platform features

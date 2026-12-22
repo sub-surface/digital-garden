@@ -12,7 +12,7 @@ import {
 } from "./musicEffects"
 import { migrateQueue } from "./musicQueue"
 import { crackleLoop, reverbImpulse } from "./vinylSounds"
-import { setPlatterRate, spinDown, spinUp } from "@/lib/scratchEngine"
+import { cancelPlatter, setPlatterRate, spinDown, spinUp } from "@/lib/scratchEngine"
 import { registerMusicSource } from "@/lib/musicSignal"
 
 /** Records turn at 33⅓ or 45 rpm; the player only cares about the ratio. */
@@ -766,6 +766,8 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const audio = audioRef.current
     const bus = effectsInput
     const context = audioContextRef.current
+    // Play was asked for by this run of the effect; paused since, it isn't any more.
+    let wanted = true
     if (isPlaying) {
       if (!audio) return
       const plain = () => audio.play().catch((error) => {
@@ -773,16 +775,18 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         setIsPlaying(false)
       })
       if (audio.paused && bus && !isCrossfading) {
-        void spinUp(bus, audio, 1).then((spun) => { if (!spun) void plain() })
+        void spinUp(bus, audio, 1).then((spun) => { if (!spun && wanted) void plain() })
       } else {
         void plain()
       }
     } else {
       const spinning = !!audio && !!bus && !isCrossfading && spinDown(bus, audio, 1)
+      if (!spinning) cancelPlatter()
       deckRefs.current.forEach((deck) => { if (deck && !(spinning && deck === audio)) deck.pause() })
       if (isCrossfading) cancelCrossfade()
     }
     if (context) applyCrackle(context, crackleRef, masterGainRef.current, effectsRef.current.crackle && isPlaying, crackleLevel(tracksRef.current[currentTrackIndexRef.current]?.year))
+    return () => { wanted = false }
   }, [cancelCrossfade, isCrossfading, isPlaying, effectsInput])
 
   const currentTrack = tracks[currentTrackIndex] ?? null

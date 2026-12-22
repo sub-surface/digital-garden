@@ -1,7 +1,8 @@
-import { Env, ProfileData, RouteCtx } from "./types"
-import { CONTENT_REPO, ghApi, jsonResponse, readJson, supabaseRest, upstreamError, verifyTurnstile, siteDb, nowIso } from "./lib"
+import { AuthUser, Env, ProfileData, RouteCtx } from "./types"
+import { CONTENT_REPO, base64Utf8, ghApi, jsonResponse, readJson, supabaseRest, upstreamError, verifyTurnstile, siteDb, nowIso } from "./lib"
 import { getContentIndex, chatterImageForUsername, resolveSlugCaseInsensitive } from "./meta"
 import { escapeHtml } from "../lib/escape"
+import { MAX_PROFILE_IMAGE_BYTES, MAX_PROFILE_IMAGE_LABEL } from "../config/limits"
 
 /** Encode a user-supplied scalar as a safe YAML value. JSON strings are valid
  * YAML, so this neutralises quote/newline/key injection into frontmatter —
@@ -85,11 +86,13 @@ function branchSuffix(): string {
   return `${Date.now().toString(36)}-${Math.floor(Math.random() * 0xffff).toString(16).padStart(4, "0")}`
 }
 
-function emailSlug(email: string): string {
-  return email.split("@")[0].replace(/[^a-zA-Z0-9_-]/g, "-").toLowerCase() || "editor"
+/** Who made a change, for the pull request: the repo is public, so this is the
+ * username (or an opaque stub of the id), never any part of the email. Safe in
+ * a branch name and in Markdown. */
+function publicName(auth: AuthUser): string {
+  return auth.username?.replace(/[^a-zA-Z0-9-]/g, "-") || `editor-${auth.id.slice(0, 8)}`
 }
 
-const MAX_IMAGE_BYTES = 2 * 1024 * 1024
 const MAX_CONTENT_CHARS = 200_000
 
 /** Magic-byte check of a base64 image. Returns its extension, or null. */
@@ -149,7 +152,10 @@ export async function handleSubmit({ request, env, waitUntil }: RouteCtx): Promi
   const imageBase64 = str("imageBase64")
   let imageExt: string | null = null
   if (imageBase64) {
-    if (imageBase64.length * 0.75 > MAX_IMAGE_BYTES) return jsonResponse({ error: "Image too large — maximum 2 MB" }, 413)
+    // Base64 is 4 characters per 3 bytes, padding aside.
+    if (Math.floor(imageBase64.replace(/=+$/, "").length * 0.75) > MAX_PROFILE_IMAGE_BYTES) {
+      return jsonResponse({ error: `Image too large — maximum ${MAX_PROFILE_IMAGE_LABEL}` }, 413)
+    }
     imageExt = sniffImage(imageBase64)
     if (!imageExt) return jsonResponse({ error: "Image must be JPEG, PNG, GIF or WebP" }, 400)
   }
@@ -270,14 +276,24 @@ async function logEdit(env: Env, slug: string, userId: string, prUrl: string, ed
   }
 }
 
+/**
+ * POST /api/edit { slug, base, content, editSummary, turnstileToken } → { prUrl }.
+ * `base` is the page source the editor started from. If master's copy differs
+ * (another edit merged, or an Obsidian push the site hasn't deployed yet), the
+ * edit is refused with 409 { conflict, current }: a PR built on it would put the
+ * old text back without a merge conflict to show for it.
+ */
 export async function handleEdit({ request, env, auth, waitUntil }: RouteCtx): Promise<Response> {
   const denied = requireEditor(auth!.role)
   if (denied) return denied
 
-  const body = await readJson<{ slug: string; content: string; turnstileToken: string; editSummary: string }>(request)
+  const body = await readJson<{ slug: string; base: string; content: string; turnstileToken: string; editSummary: string }>(request)
   if (body instanceof Response) return body
   if (typeof body.slug !== "string" || !body.slug.trim() || typeof body.content !== "string" || !body.content.trim()) {
     return jsonResponse({ error: "Missing required fields" }, 400)
+  }
+  if (typeof body.base !== "string") {
+    return jsonResponse({ error: "This editor is out of date. Copy your text, reload the page and submit again." }, 400)
   }
   if (body.content.length > MAX_CONTENT_CHARS) return jsonResponse({ error: "Content too long" }, 413)
   const editSummary = typeof body.editSummary === "string" ? body.editSummary.trim().slice(0, 200) : ""
@@ -308,16 +324,22 @@ export async function handleEdit({ request, env, auth, waitUntil }: RouteCtx): P
     const filePath = `content/${contentPath}`
     const fileRes = await ghApi(env)(`${CONTENT_REPO}/contents/${ghPath(filePath)}?ref=master`, "GET")
     if (!fileRes.ok) return upstreamError("edit source lookup", fileRes, "Could not find the source file on GitHub", 404)
-    const { sha } = await fileRes.json<{ sha: string }>()
+    const { sha, content: onMaster } = await fileRes.json<{ sha: string; content: string }>()
+    const current = base64Utf8(onMaster)
+    const norm = (s: string) => s.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n")
+    if (norm(current) !== norm(body.base)) {
+      return jsonResponse({ error: "This page changed after you opened it", conflict: true, current }, 409)
+    }
 
-    const html_url = await openPullRequest(env, `edit/${emailSlug(auth!.email)}-${branchSuffix()}`, [{
+    const who = publicName(auth!)
+    const html_url = await openPullRequest(env, `edit/${who.toLowerCase()}-${branchSuffix()}`, [{
       path: filePath,
       base64: utf8Base64(body.content),
       sha,
       message: editSummary ? `wiki: edit ${slug} — ${editSummary}` : `wiki: edit ${slug}`,
     }], {
       title: `Wiki edit: ${slug.split("/").pop()?.replace(/-/g, " ")}`,
-      body: `Edit to **${slug}** by ${auth!.email}.${editSummary ? `\n\n**Summary:** ${editSummary}` : ""}\n\nSubmitted via wiki editor.`,
+      body: `Edit to **${slug}** by ${who}.${editSummary ? `\n\n**Summary:** ${editSummary}` : ""}\n\nSubmitted via wiki editor.`,
     })
 
     await logEdit(env, slug, auth!.id, html_url, editSummary)
@@ -357,13 +379,14 @@ export async function handleNew({ request, env, auth, waitUntil }: RouteCtx): Pr
   }
 
   try {
-    const html_url = await openPullRequest(env, `new/${emailSlug(auth!.email)}-${branchSuffix()}`, [{
+    const who = publicName(auth!)
+    const html_url = await openPullRequest(env, `new/${who.toLowerCase()}-${branchSuffix()}`, [{
       path: filePath,
       base64: utf8Base64(body.content),
       message: `wiki: add ${title}`,
     }], {
       title: `Wiki new: ${title}`,
-      body: `New wiki article: **${title}** (${articleType}) by ${auth!.email}.${editSummary ? `\n\n**Summary:** ${editSummary}` : ""}\n\nSubmitted via wiki editor.`,
+      body: `New wiki article: **${title}** (${articleType}) by ${who}.${editSummary ? `\n\n**Summary:** ${editSummary}` : ""}\n\nSubmitted via wiki editor.`,
     })
 
     const slug = filePath.replace(/^content\//, "").replace(/\.mdx?$/, "")

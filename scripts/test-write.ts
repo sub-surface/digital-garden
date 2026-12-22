@@ -8,7 +8,7 @@ import * as fs from "fs"
 import * as path from "path"
 import { appendJot, dailyFileName, dailySlugFor, fullTitle, parseDaily, proseWords, scaffoldDaily, serializeDaily } from "../src/lib/daily-source"
 import { isIsoDate, shiftIso } from "../src/lib/iso-day"
-import { lineDiff, runOfDays, voiceNotes } from "../src/features/write/desk"
+import { addedToEnd, lineDiff, runOfDays, voiceNotes } from "../src/features/write/desk"
 import { dailyCardLayout } from "../src/lib/daily-art"
 
 // ── names ──
@@ -71,6 +71,15 @@ assert.equal(appendJot("", "first"), "first\n")
 assert.equal(appendJot("one\n\n\n", "two"), "one\n\ntwo\n")
 assert.equal(appendJot("x", "   "), "x")
 assert.equal(proseWords("A [[Note|link]] and [text](http://x) ![[pic.png]] `code`'s fine"), 7)
+
+// ── what a jot adds, told apart from an edit ──
+const day = "2026-11-11"
+const noteOf = (body: string) => serializeDaily({ ...scaffoldDaily(day, "x"), body })
+assert.equal(addedToEnd(noteOf("one\n"), noteOf("one\n\ntwo\n"), day)?.trim(), "two")
+assert.equal(addedToEnd(noteOf("one\n"), noteOf("one\n"), day)?.trim(), "")
+assert.equal(addedToEnd(noteOf("one\n"), noteOf("ones\n"), day), null)
+assert.equal(addedToEnd(noteOf("one\n\ntwo\n"), noteOf("two\n"), day), null)
+assert.equal(addedToEnd(noteOf("one\n"), noteOf("one\n\ntwo\n").replace("public: false", "public: true"), day), null)
 
 // ── margin notes ──
 const notes = voiceNotes("It was the the best — and worst.\n— attribution\n`a — b` ok  fine")

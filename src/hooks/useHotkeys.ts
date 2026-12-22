@@ -21,6 +21,9 @@ export function useHotkeys() {
       // underneath Desktop would cycle B twice and resurrect browser-level keys.
       // The chat pop-out is just a room: no dock, no site keys.
       if (shell === "os" || shell === "chat") return
+      // Something focused has its own use for the key: the desk's Ctrl+K
+      // inserts a link, F in Hex Mines flags a cell.
+      if (e.defaultPrevented) return
       const store = useStore.getState()
 
       // Ctrl/Cmd+P or K — the prompt, from anywhere (even inside a field).

@@ -1,4 +1,4 @@
-import { useRef, useState, lazy, Suspense } from "react"
+import { useRef, useState, lazy, Suspense, type MouseEvent } from "react"
 import { stripFrontmatter } from "@/lib/frontmatter"
 
 const Markdown = lazy(() => import("react-markdown"))
@@ -63,6 +63,10 @@ function applyAction(
   })
 }
 
+/** A press must not take the focus (and the selection) from the text; the button
+ * acts on click, which the keyboard and assistive tech can do too. */
+const keepFocus = (e: MouseEvent) => e.preventDefault()
+
 /** Convert wikilinks [[Page Name]] and [[Page|Display]] to markdown links */
 function convertWikilinks(text: string): string {
   return text
@@ -123,8 +127,8 @@ export function WikiMarkdownEditor({ value, onChange, placeholder, minHeight = 4
             type="button"
             className="wiki-form-md-tool"
             title={action.tooltip}
-            onMouseDown={(e) => {
-              e.preventDefault()
+            onMouseDown={keepFocus}
+            onClick={() => {
               if (textareaRef.current) {
                 applyAction(textareaRef.current, action, () => value, onChange)
               }
@@ -138,10 +142,8 @@ export function WikiMarkdownEditor({ value, onChange, placeholder, minHeight = 4
           type="button"
           className="wiki-form-md-tool"
           title="Toggle preview"
-          onMouseDown={(e) => {
-            e.preventDefault()
-            handlePreviewToggle()
-          }}
+          onMouseDown={keepFocus}
+          onClick={() => void handlePreviewToggle()}
           style={mode === "preview" ? { color: 'var(--color-accent)', borderColor: 'var(--color-accent)' } : undefined}
         >
           {mode === "preview" ? "Edit" : "Preview"}
@@ -151,10 +153,8 @@ export function WikiMarkdownEditor({ value, onChange, placeholder, minHeight = 4
             type="button"
             className="wiki-form-md-tool"
             title="Toggle style guide reference"
-            onMouseDown={(e) => {
-              e.preventDefault()
-              setShowGuide((v) => !v)
-            }}
+            onMouseDown={keepFocus}
+            onClick={() => setShowGuide((v) => !v)}
             style={showGuide ? { color: 'var(--color-accent)', borderColor: 'var(--color-accent)' } : undefined}
           >
             ?

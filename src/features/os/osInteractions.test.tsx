@@ -1,9 +1,10 @@
 import { useState } from "react"
-import { fireEvent, render, screen } from "@testing-library/react"
+import { act, fireEvent, render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { ProgramBoundary } from "./Desktop"
-import { ExplorerApp, MediaPaneApp, MediaPlayerApp, TaskManagerApp } from "./apps"
+import { ProgramBoundary, WindowHost } from "./Desktop"
+import { ExplorerApp, MediaPaneApp, MediaPlayerApp, NotepadApp, TaskManagerApp } from "./apps"
+import { useUnsaved } from "@/rooms/programHost"
 import { PaintApp } from "./Paint"
 import { PetriApp, usePetriStore } from "./Petri"
 import { MediaVisualizer } from "./media/MediaVisualizer"
@@ -110,6 +111,60 @@ describe("OS interactions", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("test program failure")
     await userEvent.click(screen.getByRole("button", { name: "Close" }))
     expect(useOS.getState().windows).toHaveLength(0)
+  })
+
+  it("asks before closing a window with unsaved work, and not once it's saved", () => {
+    const Program = ({ dirty }: { dirty: boolean }) => { useUnsaved(dirty ? "Lose it?" : null); return null }
+    useOS.getState().openWindow({ appId: "paint", title: "Paint", silent: true })
+    const { id } = useOS.getState().windows[0]
+    const ask = vi.spyOn(window, "confirm").mockReturnValue(false)
+    const view = render(<WindowHost windowId={id}><Program dirty /></WindowHost>)
+    useOS.getState().requestClose(id)
+    expect(ask).toHaveBeenCalledWith("Lose it?")
+    expect(useOS.getState().windows).toHaveLength(1)
+    const leaving = new Event("beforeunload", { cancelable: true })
+    window.dispatchEvent(leaving)
+    expect(leaving.defaultPrevented).toBe(true)
+
+    view.rerender(<WindowHost windowId={id}><Program dirty={false} /></WindowHost>)
+    ask.mockClear()
+    useOS.getState().requestClose(id)
+    expect(ask).not.toHaveBeenCalled()
+    expect(useOS.getState().windows).toHaveLength(0)
+  })
+
+  it("doesn't rename a file to half a name while it's being typed", () => {
+    vi.useFakeTimers()
+    try {
+      const fileId = useOSFiles.getState().createFile("first.txt", "text")
+      useOS.getState().openWindow({ appId: "notepad", args: { fileId }, title: "Notepad", silent: true })
+      const { id } = useOS.getState().windows[0]
+      const saved = () => useOSFiles.getState().files.find((f) => f.id === fileId)!
+      render(<NotepadApp args={{ fileId }} windowId={id} />)
+      const name = screen.getByDisplayValue("first.txt")
+      fireEvent.change(name, { target: { value: "se" } })
+      fireEvent.change(screen.getByDisplayValue("text"), { target: { value: "text, more" } })
+      act(() => { vi.advanceTimersByTime(1000) })
+      expect(saved()).toMatchObject({ name: "first.txt", content: "text, more" })
+      expect(name).toHaveValue("se") // the save didn't take it back either
+      fireEvent.change(name, { target: { value: "second.txt" } })
+      fireEvent.blur(name)
+      expect(saved().name).toBe("second.txt")
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("takes in files another tab saved instead of erasing them", async () => {
+    const mine = useOSFiles.getState().createFile("mine.txt", "a")
+    const key = "subsurfaces95-files"
+    const both = JSON.parse(localStorage.getItem(key)!)
+    both.state.files.push({ ...both.state.files.find((f: { id: string }) => f.id === mine), id: "theirs", name: "theirs.txt" })
+    localStorage.setItem(key, JSON.stringify(both))
+    window.dispatchEvent(new StorageEvent("storage", { key, newValue: localStorage.getItem(key) }))
+    await vi.waitFor(() => expect(useOSFiles.getState().files.map((f) => f.name)).toEqual(expect.arrayContaining(["mine.txt", "theirs.txt"])))
+    useOSFiles.getState().saveFile(mine, "b")
+    expect(localStorage.getItem(key)).toContain("theirs.txt")
   })
 
   it("intercepts both the machine root and nested same-origin links", async () => {

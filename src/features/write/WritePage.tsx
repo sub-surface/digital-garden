@@ -36,6 +36,7 @@ const STATE_LABEL: Record<SaveState, string> = {
   saving: "saving…",
   offline: "offline, kept here",
   error: "not saved",
+  conflict: "not saving: two versions",
 }
 
 export function WritePage({ date }: { date?: string }) {
@@ -151,7 +152,8 @@ function Desk({ date, token }: { date?: string; token: string }) {
   const dayLabel = new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric", timeZone: "UTC" })
 
   const keys = useMemo(() => ({
-    save: () => void desk.save(true).then(() => setFlash("saved")),
+    // The status line says how it went ("saved", "offline", "two versions").
+    save: () => void desk.save(true),
     commit: () => setPanel("commit"),
     togglePreview: () => setView((v) => (v === "read" ? (phone ? "write" : "split") : phone ? "read" : v === "split" ? "write" : "split")),
     toggleFocus: () => setFocus((f) => !f),
@@ -201,13 +203,15 @@ function Desk({ date, token }: { date?: string; token: string }) {
       {desk.conflict && (
         <div className={s.banner} data-tone="warn" role="alert">
           <p>
-            {desk.conflict.reason === "commit" ? "Master has a different version of this note (pushed from elsewhere since this draft began)." : "The note on master changed after this draft began, likely from Obsidian."}
+            {desk.conflict.reason === "draft" ? "This draft was changed somewhere else (another tab, another device, or a jot) after this text was opened." : desk.conflict.reason === "commit" ? "Master has a different version of this note (pushed from elsewhere since this draft began)." : "The note on master changed after this draft began, likely from Obsidian."}
             {" "}Which one carries on?
           </p>
-          <details><summary>compare (master → this draft)</summary><Diff lines={lineDiff(desk.conflict.repo?.source ?? "", desk.source)} /></details>
+          {desk.conflict.reason === "draft"
+            ? <details open><summary>compare (the saved draft → this text)</summary><Diff lines={lineDiff(desk.conflict.draft.source, desk.source)} /></details>
+            : <details><summary>compare (master → this draft)</summary><Diff lines={lineDiff(desk.conflict.repo?.source ?? "", desk.source)} /></details>}
           <div className={s.bannerActions}>
-            <button type="button" onClick={() => desk.resolveConflict("mine")}>keep this draft</button>
-            <button type="button" onClick={() => desk.resolveConflict("theirs")}>take master's</button>
+            <button type="button" onClick={() => desk.resolveConflict("mine")}>{desk.conflict.reason === "draft" ? "keep this text (the other goes to history)" : "keep this draft"}</button>
+            <button type="button" onClick={() => desk.resolveConflict("theirs")}>{desk.conflict.reason === "draft" ? "take the saved draft" : "take master's"}</button>
           </div>
         </div>
       )}

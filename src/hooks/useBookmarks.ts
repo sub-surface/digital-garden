@@ -3,7 +3,7 @@ import { supabaseNow, whenSupabase } from "@/lib/supabase"
 import type { Session } from "@supabase/supabase-js"
 import { apiGet, apiPost, apiDelete } from "@/lib/api"
 
-const STORAGE_KEY = "wiki_bookmarks"
+export const STORAGE_KEY = "wiki_bookmarks"
 
 export interface Bookmark {
   slug: string
@@ -58,14 +58,20 @@ export function useBookmarks() {
     }
   }, [])
 
-  const migrateLocal = useCallback(async (local: Bookmark[]) => {
+  /** Whether the server has them now: until it does, this browser's are the only copy. */
+  const migrateLocal = useCallback(async (local: Bookmark[]): Promise<boolean> => {
     try {
       const token = await getToken()
-      await apiPost("/api/bookmarks/migrate", { bookmarks: local }, { token })
-      await loadFromServer()
+      // The server takes this many at a time and drops the rest.
+      for (let i = 0; i < local.length; i += 200) {
+        await apiPost("/api/bookmarks/migrate", { bookmarks: local.slice(i, i + 200) }, { token })
+      }
     } catch (e) {
-      console.warn("useBookmarks: local migration failed:", e)
+      console.warn("useBookmarks: local migration failed, will try again:", e)
+      return false
     }
+    await loadFromServer()
+    return true
   }, [loadFromServer])
 
   // Local bookmarks until auth is awake (it loads on demand, see lib/supabase);
@@ -83,8 +89,9 @@ export function useBookmarks() {
           migrated.current = true
           const local = localLoad()
           if (local.length > 0) {
-            await migrateLocal(local)
-            localClear()
+            // Failed: keep them, and try again at the next session event.
+            if (await migrateLocal(local)) localClear()
+            else migrated.current = false
           }
         }
       } else {

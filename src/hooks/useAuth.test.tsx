@@ -75,4 +75,25 @@ describe("AuthProvider", () => {
     expect(lazy.loads).toBe(0)
     lazy.hint = true
   })
+
+  it("says whose account a sign-in link is for, and signs in only on a yes", async () => {
+    const getUser = vi.fn(async () => ({ data: { user: { id: "someone", email: "stranger@example.test" } }, error: null }))
+    Object.assign(client.auth, { getUser })
+    const setSession = client.auth.setSession.mockResolvedValue({ data: { session: null }, error: null })
+    const ask = vi.spyOn(window, "confirm").mockReturnValue(false)
+    const open = () => {
+      window.location.hash = "#access_token=a&refresh_token=r"
+      return render(<AuthProvider><AuthProbe /></AuthProvider>)
+    }
+    const first = open()
+    await waitFor(() => expect(ask).toHaveBeenCalledWith(expect.stringContaining("stranger@example.test")))
+    expect(window.location.hash).toBe("")
+    expect(setSession).not.toHaveBeenCalled()
+    first.unmount()
+
+    vi.spyOn(console, "error").mockImplementation(() => undefined) // the pretend exchange gives no session
+    ask.mockReturnValue(true)
+    open()
+    await waitFor(() => expect(setSession).toHaveBeenCalledWith({ access_token: "a", refresh_token: "r" }))
+  })
 })

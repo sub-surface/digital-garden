@@ -18,6 +18,11 @@ export function ignoreGameKey(e: KeyboardEvent): boolean {
   return e.ctrlKey || e.metaKey || e.altKey || isTypingTarget(e.target)
 }
 
+/** For words only a screen reader needs, such as where a board's cursor is. */
+export const SR_ONLY = {
+  position: "absolute", width: 1, height: 1, overflow: "hidden", clipPath: "inset(50%)", whiteSpace: "nowrap",
+} as const
+
 /** Read a persisted non-negative integer; falls back when missing, corrupt, or storage is blocked. */
 export function readStoredInt(key: string, fallback = 0): number {
   try {

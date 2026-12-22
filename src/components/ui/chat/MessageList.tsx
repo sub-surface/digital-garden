@@ -101,7 +101,8 @@ export const MessageList = forwardRef<HTMLDivElement, Props>(function MessageLis
         onEdit={onEdit}
         onPin={onPin}
         isAdmin={isAdmin}
-        isOwn={currentUserId ? msg.user_id === currentUserId && (!(msg.profiles?.username ?? msg.username)?.includes("[")) : false}
+        isOwn={Boolean(currentUserId) && msg.user_id === currentUserId}
+        isOwnBot={Boolean(currentUserId) && msg.user_id === `bot:${currentUserId}`}
         isEditing={editingMessageId === msg.id}
         onCancelEdit={onCancelEdit}
         reactions={msg.reactions}

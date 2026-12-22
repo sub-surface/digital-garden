@@ -1,6 +1,8 @@
-import { useState, useEffect, useRef, useCallback, useMemo, type ReactNode } from "react"
+import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, type ReactNode } from "react"
 import type { ChatMessage, ChatRoom as ChatRoomType, PinnedMessage } from "@/types/chat"
-import { apiGet, apiPost, apiPatch, apiDelete } from "@/lib/api"
+import { apiErrorMessage, apiGet, apiPost, apiPatch, apiDelete } from "@/lib/api"
+import { subscribeRoom } from "@/lib/chatLive"
+import { withReaction } from "@/lib/chatMessages"
 import { parseMessageBody } from "@/lib/parseMessageBody"
 import { useAuth } from "@/hooks/useAuth"
 import { useChatMessages } from "@/hooks/useChatMessages"
@@ -11,7 +13,8 @@ import { MessageInput } from "./MessageInput"
 import { TypingIndicator, useTypingBroadcast } from "./TypingIndicator"
 import { MiniProfilePopup } from "./MiniProfilePopup"
 import { ChatSettings } from "./ChatSettings"
-import { emoteSrc } from "@/lib/emoteIndex"
+import { Emote } from "./Emote"
+import { banTarget, parseBan } from "./banCommand"
 import styles from "./Chat.module.scss"
 
 interface SearchResult {
@@ -39,21 +42,7 @@ function renderPinBody(body: string): ReactNode[] {
   const truncated = body.length > 80 ? body.slice(0, 80) + "..." : body
   const tokens = parseMessageBody(truncated)
   return tokens.map((tok, i) => {
-    if (tok.type === "emote") {
-      return (
-        <img
-          key={i}
-          src={emoteSrc(tok.name)}
-          alt={`:${tok.name}:`}
-          className={styles.emote}
-          style={{ height: "1.2em" }}
-          onError={(e) => {
-            const img = e.currentTarget as HTMLImageElement
-            img.replaceWith(document.createTextNode(`:${tok.name}:`))
-          }}
-        />
-      )
-    }
+    if (tok.type === "emote") return <Emote key={i} name={tok.name} style={{ height: "1.2em" }} />
     if (tok.type === "text") return <span key={i}>{tok.value}</span>
     if (tok.type === "url") return <span key={i}>{tok.label}</span>
     return null
@@ -98,7 +87,9 @@ export function ChatRoom({ roomId, roomName, accessToken, currentUserId, current
     loadingMore,
     loadMore,
     prevScrollHeightRef,
-  } = useChatMessages({ roomId, accessToken, currentUserId, currentUsername, currentAvatarUrl, listRef })
+  } = useChatMessages({ roomId, accessToken, currentUserId, listRef })
+  const tokenRef = useRef(accessToken)
+  useLayoutEffect(() => { tokenRef.current = accessToken })
 
   // Persist last-read timestamp per room in localStorage
   useEffect(() => {
@@ -113,12 +104,18 @@ export function ChatRoom({ roomId, roomName, accessToken, currentUserId, current
     lastReadRef.current = latest
   }, [messages, roomId])
 
-  // Fetch pinned messages
+  // Fetch pinned messages (once per room: a renewed token doesn't reopen a dismissed ticker)
   useEffect(() => {
-    apiGet<{ pins?: PinnedMessage[] }>(`/api/chat/pins?room=${encodeURIComponent(roomId)}`, { token: accessToken })
-      .then((data) => { setPinnedMessages(data.pins ?? []); setShowPinTicker(true) })
-      .catch(() => setPinnedMessages([]))
-  }, [roomId, accessToken])
+    let current = true
+    apiGet<{ pins?: PinnedMessage[] }>(`/api/chat/pins?room=${encodeURIComponent(roomId)}`, { token: tokenRef.current })
+      .then((data) => { if (current) { setPinnedMessages(data.pins ?? []); setShowPinTicker(true) } })
+      .catch(() => { if (current) setPinnedMessages([]) })
+    const stop = subscribeRoom(roomId, (e) => {
+      const gone = e.type === "purge" ? e.ids : e.type === "delete" ? [e.id] : null
+      if (gone) setPinnedMessages((pins) => (pins.some((p) => gone.includes(p.id)) ? pins.filter((p) => !gone.includes(p.id)) : pins))
+    })
+    return () => { current = false; stop() }
+  }, [roomId])
 
   // Auto-cycle pinned messages
   useEffect(() => {
@@ -232,22 +229,9 @@ export function ChatRoom({ roomId, roomName, accessToken, currentUserId, current
     const alreadyReacted = msg?.reactions?.find(r => r.emote === emote)?.reacted ?? false
     const method = alreadyReacted ? "DELETE" : "POST"
 
-    // Store previous state for rollback
-    const prevMessages = messages
-
-    setMessages(prev => prev.map(m => {
-      if (m.id !== messageId) return m
-      const reactions = [...(m.reactions ?? [])]
-      const idx = reactions.findIndex(r => r.emote === emote)
-      if (alreadyReacted) {
-        if (idx === -1) return m
-        const updated = { ...reactions[idx], count: reactions[idx].count - 1, reacted: false }
-        return { ...m, reactions: updated.count <= 0 ? reactions.filter((_, i) => i !== idx) : reactions.map((r, i) => i === idx ? updated : r) }
-      } else {
-        if (idx === -1) return { ...m, reactions: [...reactions, { emote, count: 1, reacted: true }] }
-        return { ...m, reactions: reactions.map((r, i) => i === idx ? { ...r, count: r.count + 1, reacted: true } : r) }
-      }
-    }))
+    const set = (op: "add" | "remove") =>
+      setMessages(prev => prev.map(m => m.id === messageId ? { ...m, reactions: withReaction(m.reactions, emote, op, true) } : m))
+    set(alreadyReacted ? "remove" : "add")
 
     try {
       // Previously: fetch's response was never checked, so a failed react
@@ -259,7 +243,8 @@ export function ChatRoom({ roomId, roomName, accessToken, currentUserId, current
         await apiPost("/api/chat/reactions", { message_id: messageId, emote }, { token: accessToken })
       }
     } catch {
-      setMessages(prevMessages)
+      // Undo this one reaction: the list may have moved on while it was asked for.
+      set(alreadyReacted ? "add" : "remove")
       showToast("Reaction failed")
     }
   }, [messages, setMessages, accessToken, showToast])
@@ -270,8 +255,10 @@ export function ChatRoom({ roomId, roomName, accessToken, currentUserId, current
       setMessages((prev) =>
         prev.map((m) => m.id === messageId ? { ...m, deleted_at: new Date().toISOString() } : m)
       )
+      return true
     } catch {
       showToast("Failed to delete message")
+      return false
     }
   }, [accessToken, setMessages, showToast])
 
@@ -342,9 +329,9 @@ export function ChatRoom({ roomId, roomName, accessToken, currentUserId, current
     }
   }
 
-  function showCommandOutput(msg: string) {
+  function showCommandOutput(msg: string, ms = 4000) {
     setCommandOutput(msg)
-    setTimeout(() => setCommandOutput(null), 4000)
+    setTimeout(() => setCommandOutput((now) => (now === msg ? null : now)), ms)
   }
 
   const handleCommand = useCallback(async (cmd: string, args: string[]) => {
@@ -421,7 +408,7 @@ export function ChatRoom({ roomId, roomName, accessToken, currentUserId, current
         return
       }
       const target = visibleMessages[visibleMessages.length - n]
-      if (target.profiles?.username !== currentUsername && !isAdmin) {
+      if (target.user_id !== currentUserId && !isAdmin) {
         showToast("Cannot edit: not your message")
         return
       }
@@ -438,7 +425,7 @@ export function ChatRoom({ roomId, roomName, accessToken, currentUserId, current
         return
       }
       const target = visibleMessages[visibleMessages.length - n]
-      if (target.profiles?.username !== currentUsername && !isAdmin) {
+      if (target.user_id !== currentUserId && target.user_id !== `bot:${currentUserId}` && !isAdmin) {
         showToast("Cannot delete: not your message")
         return
       }
@@ -544,14 +531,15 @@ export function ChatRoom({ roomId, roomName, accessToken, currentUserId, current
     // /ban [admin]
     if (cmd === "/ban") {
       if (!isAdmin) { showToast("/ban requires admin"); return }
-      const username = args[0]
-      const reason = args.slice(1).join(" ") || undefined
-      if (!username) { showToast("usage: /ban <username> [reason]"); return }
+      const ban = parseBan(args)
+      if ("error" in ban) { showToast(ban.error); return }
       try {
-        await apiPost("/api/chat/ban", { username, reason }, { token: accessToken })
-        showCommandOutput(`${username} banned`)
-      } catch {
-        showToast(`Failed to ban ${username}`)
+        const res = await apiPost<{ user_id: string; ban_expires_at: string | null }>("/api/chat/ban", ban, { token: accessToken })
+        const until = res.ban_expires_at ? `until ${new Date(res.ban_expires_at).toLocaleString()}` : "permanently"
+        // The id undoes it even if the account is renamed.
+        showCommandOutput(`${args[0]} banned ${until}. To undo: /unban ${res.user_id}`, 20_000)
+      } catch (e) {
+        showToast(`Failed to ban ${args[0]}: ${apiErrorMessage(e)}`)
       }
       return
     }
@@ -560,12 +548,12 @@ export function ChatRoom({ roomId, roomName, accessToken, currentUserId, current
     if (cmd === "/unban") {
       if (!isAdmin) { showToast("/unban requires admin"); return }
       const username = args[0]
-      if (!username) { showToast("usage: /unban <username>"); return }
+      if (!username) { showToast("usage: /unban <username or user id>"); return }
       try {
-        await apiPost("/api/chat/unban", { username }, { token: accessToken })
+        await apiPost("/api/chat/unban", banTarget(username), { token: accessToken })
         showCommandOutput(`${username} unbanned`)
-      } catch {
-        showToast(`Failed to unban ${username}`)
+      } catch (e) {
+        showToast(`Failed to unban ${username}: ${apiErrorMessage(e)}`)
       }
       return
     }
@@ -581,12 +569,12 @@ export function ChatRoom({ roomId, roomName, accessToken, currentUserId, current
       if (targets.length === 0) { showCommandOutput(`No messages from ${username} in view`); return }
       let deleted = 0
       for (const m of targets) {
-        try { await handleDelete(m.id); deleted++ } catch { /* continue */ }
+        if (await handleDelete(m.id)) deleted++
       }
       showCommandOutput(`Kicked ${username}: deleted ${deleted} message${deleted === 1 ? "" : "s"}`)
       return
     }
-  }, [roomId, messages, currentUsername, isAdmin, accessToken, handleDelete, handleEdit, handlePin, handleReact, handleSend, setReplyTo, showToast, setSearchQuery, setSearchOpen, updateProfile])
+  }, [roomId, messages, currentUsername, currentUserId, isAdmin, accessToken, handleDelete, handleEdit, handlePin, handleReact, handleSend, setReplyTo, showToast, setSearchQuery, setSearchOpen, updateProfile])
 
   const hasRoomSelector = rooms && rooms.length > 0 && onRoomChange
 

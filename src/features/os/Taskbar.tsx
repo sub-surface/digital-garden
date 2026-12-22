@@ -58,7 +58,7 @@ export function Taskbar({ onOpenShortcut }: Props) {
   const setStartOpen = useOS((s) => s.setStartOpen)
   const activateWindow = useOS((s) => s.activateWindow)
   const toggleMinimize = useOS((s) => s.toggleMinimize)
-  const closeWindow = useOS((s) => s.closeWindow)
+  const requestClose = useOS((s) => s.requestClose)
   const clock = useClock()
 
   const focused = focusedWindowId(windows)
@@ -120,7 +120,7 @@ export function Taskbar({ onOpenShortcut }: Props) {
                   {app && <OSIcon name={app.icon} size={16} />}
                   <span className={styles.taskBtnLabel}>{win.title}</span>
                 </button>
-                <button className={styles.taskClose} onClick={() => closeWindow(win.id)} aria-label={`Close ${win.title}`}>×</button>
+                <button className={styles.taskClose} onClick={() => requestClose(win.id)} aria-label={`Close ${win.title}`}>×</button>
               </div>
             )
           })}

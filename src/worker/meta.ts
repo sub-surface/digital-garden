@@ -155,6 +155,9 @@ export async function getPrerenderFragment(assetsFetcher: any, slug: string): Pr
     const res = await assetsFetcher.fetch(`https://assets.internal/prerender/${filename}`)
     if (res.ok) {
       const fragment = await res.text()
+      // A page with no fragment isn't a 404: the assets answer with index.html
+      // (the SPA fallback), which must not be nested inside itself.
+      if (!fragment.startsWith('<div id="prerender-root"')) return null
       // Bound cache size to prevent memory exhaustion in long-lived Worker isolates
       if (prerenderCache.size > 120) {
         const firstKey = prerenderCache.keys().next().value

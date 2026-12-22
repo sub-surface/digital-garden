@@ -21,7 +21,7 @@ import type { ChatRoom as ChatRoomType } from "@/types/chat"
 import { apiGet } from "@/lib/api"
 import { useRestoredNotes } from "@/hooks/useRestoredNotes"
 import { useContentSearch, type ContentSearchResult } from "@/hooks/useContentSearch"
-import { ProgramHostProvider } from "@/rooms/programHost"
+import { ProgramHostProvider, useProgramHost } from "@/rooms/programHost"
 import { roomWindows } from "@/rooms"
 import {
   useOS,
@@ -95,10 +95,13 @@ export function NotepadApp({ args, windowId }: AppProps) {
   const file = files.find((candidate) => candidate.id === args.fileId)
   const [name, setName] = useState(file?.name ?? "Untitled.txt")
   const [content, setContent] = useState(file?.content ?? "")
+  // Kept apart: the text saves itself, but a name is only a name once it's
+  // finished. Saving one half typed renamed the file to it.
   const [dirty, setDirty] = useState(false)
+  const [renaming, setRenaming] = useState(false)
   const loadedFileId = useRef<string | null>(null)
-  const pendingRef = useRef({ id: file?.id, content, name, dirty })
-  pendingRef.current = { id: file?.id, content, name, dirty }
+  const pendingRef = useRef({ id: file?.id, content, name, dirty, renaming })
+  pendingRef.current = { id: file?.id, content, name, dirty, renaming }
 
   useEffect(() => {
     if (args.fileId || createdRef.current) return
@@ -107,36 +110,44 @@ export function NotepadApp({ args, windowId }: AppProps) {
     updateWindowArgs(windowId, { fileId: id })
   }, [args.fileId, createFile, updateWindowArgs, windowId])
 
+  // On opening a file, and when another tab saves the one that's open: whatever
+  // isn't being edited here follows it.
   useEffect(() => {
-    if (!file || loadedFileId.current === file.id) return
-    loadedFileId.current = file.id
-    setName(file.name)
-    setContent(file.content)
-    setDirty(false)
-    setWindowTitle(windowId, `${file.name} — Notepad`)
-  }, [file, setWindowTitle, windowId])
-
-  const save = useCallback(() => {
     if (!file) return
-    saveFile(file.id, content, name)
-    const savedName = useOSFiles.getState().files.find((candidate) => candidate.id === file.id)?.name ?? file.name
-    setName(savedName)
-    setWindowTitle(windowId, `${savedName} — Notepad`)
+    const opening = loadedFileId.current !== file.id
+    loadedFileId.current = file.id
+    if (opening || !renaming) {
+      setName(file.name)
+      setWindowTitle(windowId, `${file.name} — Notepad`)
+    }
+    if (opening || !dirty) setContent(file.content)
+    if (opening) {
+      setDirty(false)
+      setRenaming(false)
+    }
+  }, [file, dirty, renaming, setWindowTitle, windowId])
+
+  /** Save the text, and the name too if it's finished. */
+  const save = useCallback((withName: boolean) => {
+    if (!file) return
+    saveFile(file.id, content, withName ? name : undefined)
     setDirty(false)
-  }, [content, file, name, saveFile, setWindowTitle, windowId])
+    // The file's own name comes back through the effect above (it may be "name (2)").
+    if (withName) setRenaming(false)
+  }, [content, file, name, saveFile])
 
   useEffect(() => {
     if (!file || !dirty) return
-    const timer = window.setTimeout(save, 700)
+    const timer = window.setTimeout(() => save(false), 700)
     return () => window.clearTimeout(timer)
-  }, [dirty, file, name, content, save])
+  }, [dirty, file, content, save])
 
   // Debouncing keeps localStorage off the keystroke path; flushing on close or
   // pagehide makes the persistence promise honest even inside that 700ms gap.
   useEffect(() => {
     const flush = () => {
       const pending = pendingRef.current
-      if (pending.id && pending.dirty) saveFile(pending.id, pending.content, pending.name)
+      if (pending.id && (pending.dirty || pending.renaming)) saveFile(pending.id, pending.content, pending.renaming ? pending.name : undefined)
     }
     window.addEventListener("pagehide", flush)
     return () => {
@@ -151,16 +162,18 @@ export function NotepadApp({ args, windowId }: AppProps) {
     <div className={styles.notepad} onKeyDown={(e) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
         e.preventDefault()
-        save()
+        save(true)
       }
     }}>
       <div className={styles.notepadToolbar}>
         <input
           value={name}
           aria-label="File name"
-          onChange={(e) => { setName(e.target.value); setDirty(true) }}
+          onChange={(e) => { setName(e.target.value); setRenaming(true) }}
+          onBlur={() => { if (renaming) save(true) }}
+          onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur() }}
         />
-        <button type="button" onClick={save} disabled={!dirty}>Save</button>
+        <button type="button" onClick={() => save(true)} disabled={!dirty && !renaming}>Save</button>
         <button
           type="button"
           onClick={() => {
@@ -170,7 +183,7 @@ export function NotepadApp({ args, windowId }: AppProps) {
         >
           New
         </button>
-        <span>{dirty ? "modified" : "saved locally"}</span>
+        <span>{dirty || renaming ? "modified" : "saved locally"}</span>
       </div>
       <textarea
         className={styles.notepadText}
@@ -189,6 +202,7 @@ export function ProgramApp({ args, windowId }: AppProps) {
   const openWindow = useOS((s) => s.openWindow)
   const contentIndex = useStore((s) => s.contentIndex)
   const openNote = useOpenNote()
+  const host = useProgramHost()
   const page = SYSTEM_PAGES[args.slug?.toLowerCase()]
   if (!page) {
     return <div className={explorer.error}>Cannot run '{args.slug || "(missing program)"}'.</div>
@@ -197,6 +211,7 @@ export function ProgramApp({ args, windowId }: AppProps) {
   return (
     <div className={styles.programHost} data-program={args.slug} data-layout={page.layout}>
       <ProgramHostProvider value={{
+        ...host,
         embedded: true,
         close: () => closeWindow(windowId),
         open: (slug) => {
@@ -2092,7 +2107,7 @@ export function MediaPaneApp({ args }: AppProps) {
 
 export function TaskManagerApp({ windowId }: AppProps) {
   const windows = useOS((s) => s.windows)
-  const closeWindow = useOS((s) => s.closeWindow)
+  const requestClose = useOS((s) => s.requestClose)
   const activateWindow = useOS((s) => s.activateWindow)
   return (
     <div className={explorer.root}>
@@ -2103,7 +2118,7 @@ export function TaskManagerApp({ windowId }: AppProps) {
             <tr key={win.id} className={explorer.row} onDoubleClick={() => activateWindow(win.id)}>
               <td>{win.title}</td>
               <td>{win.state === "minimized" ? "Not visible" : "Running"}</td>
-              <td><button className={explorer.button} onClick={() => closeWindow(win.id)}>{win.id === windowId ? "End this task" : "End Task"}</button></td>
+              <td><button className={explorer.button} onClick={() => requestClose(win.id)}>{win.id === windowId ? "End this task" : "End Task"}</button></td>
             </tr>
           ))}
         </tbody>

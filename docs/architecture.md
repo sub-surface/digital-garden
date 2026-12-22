@@ -1,6 +1,7 @@
 # Architecture
 
-One React 19 + Vite 6 SPA, one Cloudflare Worker, one Supabase project, four hostnames. For
+One React 19 + Vite 6 SPA, one Cloudflare Worker (with D1, R2 and a
+Durable Object per chat room), one Supabase project for sign-in, five hostnames. For
 commands and gotchas see [`../CLAUDE.md`](../CLAUDE.md); this file explains how the pieces fit.
 
 ## Shells
@@ -24,10 +25,10 @@ in `main.tsx`; `CookieConsent` is mounted in all four.
 
 Dependencies flow one way: garden, then wiki, then chat. A chat outage must not break the wiki and a
 Supabase outage must not break the garden. In practice: auth, bookmarks, chat and the wiki editor
-talk to Supabase or the Worker API, the Supabase SDK is isolated in a `vendor-supabase` chunk, page content sits behind an error boundary (reset on route change), content is fetched from static manifests, and a content-index
-load failure raises `ContentIndexErrorBanner`. (The garden bundle does contain the Supabase client,
-via `AuthProvider` and `useBookmarks`; the rule is graceful degradation, not "zero import". A
-Supabase-down drill passed: static routes keep working.) OSShell is a presentation surface outside
+talk to Supabase or the Worker API, the Supabase SDK is a `vendor-supabase` chunk loaded only when something
+needs it (`src/lib/supabase.ts`), page content sits behind an error boundary (reset on route change), content is fetched from static manifests, and a content-index
+load failure raises `ContentIndexErrorBanner`. A Supabase-down drill passed: static routes keep
+working. OSShell is a presentation surface outside
 the community chain.
 
 ## Worker (`src/worker.ts` re-exports `src/worker/index.ts`)
@@ -37,19 +38,23 @@ so every HTML request passes through it) and per-route meta/OG/pre-render inject
 declarative route table (`method`, `pattern`, `auth: "user" | "admin" | none`). The dispatcher owns
 the cross-cutting layer, so handlers never reimplement it:
 
-- Auth resolved once per request (JWT or `sk_` API key), cached ~60s per token; `invalidateAuthCache(userId)` after profile writes.
+- Auth resolved once per request (JWT or `sk_` API key; a key has at most editor rights), cached ~60s per token; `invalidateAuthCache(userId)` after profile writes.
+- Ban check on every authenticated write, before the handler runs.
 - Error boundary: a throwing handler becomes a logged JSON 500 with a short `requestId`.
 - CORS (origin allow-list in `lib.ts`) and security headers (`security.ts`) on every response.
 - Write methods rate-limited by the `WRITE_LIMITER` binding (30/min); no-op when the binding is absent.
 - Post-response work goes through `ctx.waitUntil`. Upstream failures use `upstreamError(label, res, msg)`.
 
-Modules: `auth`, `wiki` (submit/edit/new via GitHub PRs, locks), `chat`, `chatBot` (persona bots),
+Modules: `auth`, `wiki` (submit/edit/new via GitHub PRs, locks; an edit names the source it began from and
+gets a 409 if master has moved), `write` and `desk` (the owner's daily notes and desk), `chat`, `chatLive`
+(the room Durable Object), `chatBot` (persona bots),
 `keys`, `admin`, `media` (range-aware music proxy over R2), `widgets` (OS news/weather), `restores`
 (OS Recycle Bin flag), `meta` (OG/meta/pre-render injection), `security`, `types`, `lib`. The Worker
 is excluded from the SPA tsconfig and checked by `npm run typecheck:worker` (`tsconfig.worker.json`).
 Secrets: `SUPABASE_URL`, `SUPABASE_SERVICE_KEY`, `GITHUB_TOKEN`, `TURNSTILE_SECRET_KEY`,
 `KLIPY_API_KEY`; SPA vars `VITE_SUPABASE_*`, `VITE_COOKIE_DOMAIN` (`.subsurfaces.net`, unset locally).
-Cross-subdomain sessions use a cookie storage adapter in `src/lib/supabase.ts`.
+Cross-subdomain sessions use a cookie storage adapter in `src/lib/supabase.ts`; cookie consent is
+`src/lib/consent.ts`, shared by every subdomain and read at each access.
 
 ## Build pipeline
 
@@ -86,17 +91,17 @@ are paced to a 144 FPS ceiling. PixiJS and `eval`-based code are gone, so the CS
 ## Delivery, security, legal
 
 - **OG cards.** `og-gen.ts` (satori + resvg) and `og-system.ts` render cards; `PROCESS_OG=true npm run prebuild` regenerates them. Cloudflare never sets it, so cards ship only if committed in `public/og/`; names are lowercase via `ogCardName()`; `scripts/test-og.ts` enforces both. `src/worker/meta.ts` injects `og:*`/`twitter:*`/description per route (wiki gets "Philchat Wiki" branding).
-- **Headers.** `src/worker/security.ts`: CSP (self, Google Fonts, Supabase https+wss, Turnstile, https images/media, `frame-ancestors 'none'`), HSTS, COOP same-origin, X-Frame-Options DENY, nosniff, strict-origin-when-cross-origin. `public/_headers` sets long immutable caching on `/assets/*`, `/content/Media/*`, `/emotes/*` and 7 days on `/og/*`.
+- **Headers.** `src/worker/security.ts`: CSP (self, Google Fonts, Supabase https+wss, Turnstile, https images/media, `frame-ancestors 'none'`), HSTS, COOP same-origin, X-Frame-Options DENY, nosniff, strict-origin-when-cross-origin. `public/_headers` sets long immutable caching on `/assets/*`, `/emotes/*` and `/fonts/*`, a day (then revalidate) on `/content/Media/*`, whose files are replaced in place, and 7 days on `/og/*`.
 - **Performance work already done:** no production sourcemaps, route-level lazy chunks plus `manualChunks` (react, supabase, mdx), deferred `content-index.json` fetch (in `AppShell`, not `main.tsx`), lazy FlexSearch/D3/Turnstile, font fallbacks with size-adjust, intrinsic image dimensions to remove CLS, `<main>` landmark, preloaded fonts.
 - **Legal.** `CookieConsent` (reject falls back to localStorage-only auth) and the `/privacy` route exist on every shell.
 - **DNS/routing.** Cloudflare nameservers, Worker custom domains for the five hosts, SPA fallback via `wrangler.toml [assets] not_found_handling = "single-page-application"`. GitHub API calls target `master`.
 
-## Data (Supabase)
+## Data
 
-Tables: `profiles` (role, username, bio, avatar_url, name_color, ban fields), `rooms`, `messages`
-(denormalised username/name_color/avatar_url, `pinned_at`, `edited_at`, soft delete), `reactions`
-(PK message, user, emote), `api_keys`, `bookmarks`, `edit_log`, `page_locks`, `chatter_claims`,
-optional `os_restores`. Storage bucket `avatars` (public). RLS is on (own-row bookmarks, authenticated
-insert/select on `edit_log`, admin-only writes on `page_locks`, authenticated reads on chat tables).
-Schema changes are dated SQL files in `docs/migrations/`, applied through the SQL Editor (REST cannot
-run DDL). The Worker uses the service key, which must never reach the client.
+Supabase holds sign-in and one table, `profiles` (role, username, bio, avatar_url, name_color, ban
+fields). Everything else is Cloudflare: D1 `subsurfaces` for the desk, wiki bookkeeping, bookmarks, API
+keys and chat; R2 `subsurfaces-media` for desk images and avatars. See [`backend.md`](backend.md).
+D1 schema changes are numbered files in `docs/migrations/d1/`, applied with
+`npx wrangler d1 migrations apply subsurfaces --remote`; changes to `profiles` are dated SQL files in
+`docs/migrations/`, run in the Supabase SQL Editor. The Worker uses the service key, which must never
+reach the client.

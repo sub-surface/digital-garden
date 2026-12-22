@@ -4,6 +4,8 @@
  * scripts/test-write.ts.
  */
 
+import { parseDaily } from "../../lib/daily-source"
+
 export interface VoiceNote {
   /** Offset into the prose. */
   from: number
@@ -42,6 +44,19 @@ export function voiceNotes(body: string): VoiceNote[] {
     notes.push({ from: m.index!, to: m.index! + m[0].length, kind: "link", message: "a link with nowhere to go" })
   }
   return notes.sort((a, b) => a.from - b.from)
+}
+
+/**
+ * What `theirs` adds after the end of `base`, when that's all it changes (what
+ * `jot` does): "" if nothing, null if the two differ in any other way.
+ */
+export function addedToEnd(base: string, theirs: string, iso: string): string | null {
+  const a = parseDaily(base, iso), b = parseDaily(theirs, iso)
+  if (JSON.stringify(a.fields) !== JSON.stringify(b.fields)) return null
+  const head = a.body.trimEnd()
+  const rest = b.body.slice(head.length)
+  // A paragraph of its own: "word" becoming "words" is an edit, not an addition.
+  return b.body.startsWith(head) && (!rest.trim() || !head || /^\s*\n/.test(rest)) ? rest : null
 }
 
 export type DiffLine = { op: "same" | "add" | "del"; text: string }

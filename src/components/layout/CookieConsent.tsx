@@ -1,23 +1,21 @@
 import { useState } from "react"
+import { readConsent, writeConsent } from "@/lib/consent"
 import styles from "./CookieConsent.module.scss"
 
 export function CookieConsent() {
-  const [visible, setVisible] = useState(() => {
-    if (typeof localStorage === "undefined") return false
-    return !localStorage.getItem("cookie-consent")
-  })
+  const [visible, setVisible] = useState(() => readConsent() === null)
 
   if (!visible) return null
 
   function handleAccept() {
-    localStorage.setItem("cookie-consent", "accepted")
+    writeConsent("accepted")
     setVisible(false)
   }
 
   function handleReject() {
-    localStorage.setItem("cookie-consent", "rejected")
+    writeConsent("rejected")
     setVisible(false)
-    // Reload so Supabase reinitialises without cookie storage
+    // Reload so Supabase starts again from this origin's own storage
     window.location.reload()
   }
 

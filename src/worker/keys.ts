@@ -1,15 +1,8 @@
 import { RouteCtx } from "./types"
-import { jsonResponse, readJson, invalidateAuthCache, siteDb, nowIso } from "./lib"
+import { hashApiKey, jsonResponse, readJson, invalidateAuthCache, siteDb, nowIso } from "./lib"
+import { closeSockets } from "./chatLive"
 
-export async function hashApiKey(key: string): Promise<string> {
-  const data = new TextEncoder().encode(key)
-  const hashBuffer = await crypto.subtle.digest("SHA-256", data)
-  return Array.from(new Uint8Array(hashBuffer))
-    .map(b => b.toString(16).padStart(2, "0"))
-    .join("")
-}
-
-export async function handleApiKeys({ request, env, url, auth }: RouteCtx): Promise<Response> {
+export async function handleApiKeys({ request, env, url, auth, waitUntil }: RouteCtx): Promise<Response> {
   const pathname = url.pathname
   const isKeyCollection = pathname === "/api/keys" || pathname === "/api/admin/api-keys"
   const keyId =
@@ -18,6 +11,8 @@ export async function handleApiKeys({ request, env, url, auth }: RouteCtx): Prom
 
   // POST /api/keys — generate new key
   if (isKeyCollection && request.method === "POST") {
+    // Otherwise a leaked key could make itself a successor that outlives its revocation.
+    if (auth!.apiKeyId) return jsonResponse({ error: "An API key can't create keys: sign in instead" }, 403)
     const body = await readJson<{ name: string }>(request)
     if (body instanceof Response) return body
     const name = (typeof body.name === "string" ? body.name.trim().slice(0, 80) : "") || "API Key"
@@ -40,11 +35,14 @@ export async function handleApiKeys({ request, env, url, auth }: RouteCtx): Prom
 
   // DELETE /api/keys/:id — soft revoke
   if (keyId && request.method === "DELETE") {
-    await siteDb(env).prepare("UPDATE api_keys SET revoked_at = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL")
-      .bind(nowIso(), decodeURIComponent(keyId), auth!.id).run()
+    const id = decodeURIComponent(keyId)
+    const res = await siteDb(env).prepare("UPDATE api_keys SET revoked_at = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL")
+      .bind(nowIso(), id, auth!.id).run()
     // The auth cache is keyed by bearer token; without this a revoked key kept
     // authenticating in this isolate for up to the cache TTL.
     invalidateAuthCache(auth!.id)
+    // A live chat socket is authorised once, at connect: hang up any this key opened.
+    if (res.meta.changes) waitUntil(closeSockets(env, `key:${id}`))
     return jsonResponse({ ok: true })
   }
 

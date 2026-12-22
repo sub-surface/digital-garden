@@ -58,6 +58,14 @@
   &:hover { fill: color-mix(in srgb, var(--color-accent-base) 10%, transparent); }
 }
 
+// Where the arrow keys are
+.cursor {
+  fill: color-mix(in srgb, var(--color-accent-base) 18%, transparent);
+  stroke: var(--color-accent-base);
+  stroke-width: 2.5;
+  pointer-events: none;
+}
+
 // Last-move ring on the most-recently-placed stone(s)
 .lastMove {
   fill: none;

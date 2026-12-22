@@ -158,6 +158,43 @@ for (const method of methods) {
   }
 }
 
+// 10. A code is whatever someone put in a link: a real plate survives it exactly,
+// and one carrying anything else is refused, or drawn as text.
+const XSS = `"/><script>alert(1)</script><g x="`
+const recode = (change: (p: any) => void) => {
+  const p = JSON.parse(JSON.stringify(generate({ seed: "link", salt: 0 })))
+  change(p)
+  return decodePlate(encodePlate(p))
+}
+for (let s = 0; s < 40; s++) {
+  const plate = generate({ seed: `code-${s}`, salt: s % 4 })
+  const back = decodePlate(encodePlate(plate))
+  if (!back) fail(`code-${s}: a real plate was refused`)
+  else if (renderSVG(back) !== renderSVG(plate)) fail(`code-${s}: the code changed the drawing`)
+}
+for (const color of ["oklch(62% 0.1 240)", "rgb(66 122 180 / 50%)", "color-mix(in srgb, #427ab4 60%, white)"]) {
+  if (!recode((p) => { p.palette.pens[0].color = color })) fail(`accent colour refused: ${color}`)
+}
+const refused: Record<string, (p: any) => void> = {
+  "markup in a colour": (p) => { p.palette.pens[0].color = XSS },
+  "a url in a colour": (p) => { p.palette.pens[0].color = "url(https://example.test/x)" },
+  "markup for a number": (p) => { p.nodes[0].rotation = XSS },
+  "markup in a box": (p) => { p.nodes[0].box.x = XSS },
+  "markup in the ratio": (p) => { p.ratio[0] = XSS },
+  "an unknown pen": (p) => { p.nodes[0].penRole = XSS },
+}
+for (const [what, change] of Object.entries(refused)) if (recode(change)) fail(`accepted ${what}`)
+const spoken: ((p: any) => void)[] = [
+  (p) => { p.meta.title = XSS },
+  (p) => { p.seed = XSS },
+  (p) => { for (const n of p.nodes) for (const k of Object.keys(n.params)) if (typeof n.params[k] === "string") n.params[k] = XSS },
+  (p) => { for (const a of p.apparatus) a.data = { text: XSS, title: XSS, label: XSS, lines: [XSS], items: [XSS] } },
+]
+for (const change of spoken) {
+  const p = recode(change)
+  try { if (p && renderSVG(p).includes("<script")) fail("text in a plate became markup") } catch { /* refusing to draw it is fine */ }
+}
+
 if (failures > 0) {
   console.error(`${failures} composer core failure(s)`)
   process.exit(1)

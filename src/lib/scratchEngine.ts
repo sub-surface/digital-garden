@@ -194,6 +194,9 @@ export function onGrooves(fn: (key: string) => void): () => void {
   return () => { envelopeListeners.delete(fn) }
 }
 
+/** Counts cancelPlatter() calls, for an engagement that hasn't got its place yet. */
+let cancels = 0
+
 export interface Platter {
   /** Signed velocity: 1 = forward at normal speed, -1 = reverse, 0 = hold. */
   setVelocity: (v: number, timeConstant?: number) => void
@@ -219,11 +222,13 @@ export async function engage(
   volume = 1,
   initialVelocity = 0,
 ): Promise<Platter | null> {
+  const asked = cancels
   const d = await ensureDeck(output)
   if (!d) return null
   const ctx = d.ctx as AudioContext
   if (ctx.state === "suspended") await ctx.resume().catch(() => {})
   if (!(await loadTrack(d, url))) return null
+  if (asked !== cancels) return null // called off while getting ready
 
   const mine = ++generation
   const velParam = d.node.parameters.get("velocity")!
@@ -309,6 +314,19 @@ export function spinDown(output: AudioNode, audio: HTMLMediaElement, volume: num
     }, 1300)
   })
   return true
+}
+
+/**
+ * Take the motor off, whatever it was doing. A pause while the platter is still
+ * coming up to speed has nothing to coast from (the element hasn't started), so
+ * spinDown declines it; without this the spin-up would finish and start the
+ * track with the player showing paused.
+ */
+export function cancelPlatter(): void {
+  cancels++
+  generation++
+  if (engaged) deck?.node.port.postMessage({ type: "stop" })
+  engaged = false
 }
 
 /**

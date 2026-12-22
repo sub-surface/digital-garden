@@ -1,5 +1,5 @@
 import { RouteCtx } from "./types"
-import { jsonResponse, supabaseRest, upstreamError, invalidateAuthCache, siteDb } from "./lib"
+import { jsonResponse, profilesNamed, supabaseRest, upstreamError, invalidateAuthCache, siteDb } from "./lib"
 import { getContentIndex, chatterImageForUsername } from "./meta"
 import { propagateIdentityChange } from "./chat"
 
@@ -43,11 +43,9 @@ export async function handleUpdateProfile({ request, env, auth, waitUntil }: Rou
       return jsonResponse({ error: "Username must be 3-30 chars, alphanumeric and hyphens only" }, 400)
     }
     if (username) {
-      const checkRes = await supabaseRest(env, `profiles?username=eq.${encodeURIComponent(username)}&id=neq.${auth!.id}&select=id`)
-      if (checkRes.ok) {
-        const existing = await checkRes.json<{ id: string }[]>()
-        if (existing.length > 0) return jsonResponse({ error: "Username already taken" }, 409)
-      }
+      const holders = await profilesNamed(env, username)
+      if (!holders) return jsonResponse({ error: "Couldn't check that username just now. Try again." }, 502)
+      if (holders.some((p) => p.id !== auth!.id)) return jsonResponse({ error: "Username already taken" }, 409)
       updates.username = username
     }
   }
@@ -77,6 +75,9 @@ export async function handleUpdateProfile({ request, env, auth, waitUntil }: Rou
   if (Object.keys(updates).length === 0) return jsonResponse({ error: "No fields to update" }, 400)
 
   const res = await supabaseRest(env, `profiles?id=eq.${auth!.id}`, "PATCH", updates)
+  // Two people claiming one name at once both pass the check above; the unique
+  // index (docs/migrations/2026-12-username-unique.sql) settles it.
+  if (res.status === 409 && updates.username) return jsonResponse({ error: "Username already taken" }, 409)
   if (!res.ok) return upstreamError("profile update", res, "Failed to update profile")
 
   // Keep cached auth + denormalized message identity consistent with the change.
@@ -170,13 +171,11 @@ export async function handleRegister({ request, env }: RouteCtx): Promise<Respon
     return jsonResponse({ error: "Username must be 3-30 chars, alphanumeric and hyphens only" }, 400)
   }
 
-  // Best-effort early uniqueness check (authoritative check happens when the
-  // username is actually set via /api/auth/profile after the magic link).
-  const checkRes = await supabaseRest(env, `profiles?username=eq.${encodeURIComponent(username)}&select=id`)
-  if (checkRes.ok) {
-    const existing = await checkRes.json<{ id: string }[]>()
-    if (existing.length > 0) return jsonResponse({ error: "Username already taken" }, 409)
-  }
+  // Early uniqueness check (the authoritative one happens when the username is
+  // actually set via /api/auth/profile after the magic link).
+  const holders = await profilesNamed(env, username)
+  if (!holders) return jsonResponse({ error: "Couldn't check that username just now. Try again." }, 502)
+  if (holders.length) return jsonResponse({ error: "Username already taken" }, 409)
 
   return jsonResponse({ ok: true })
 }

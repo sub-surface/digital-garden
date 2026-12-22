@@ -230,7 +230,14 @@ export function Editor({ value, onChange, links, images, onImage, onError, typew
     const v = view.current
     if (!v) return
     const now = v.state.doc.toString()
-    if (now !== value) v.dispatch({ changes: { from: 0, to: now.length, insert: value } })
+    if (now === value) return
+    // Only the part that differs, so the cursor and the undo history stay put.
+    const max = Math.min(now.length, value.length)
+    let from = 0
+    while (from < max && now[from] === value[from]) from++
+    let tail = 0
+    while (tail < max - from && now[now.length - 1 - tail] === value[value.length - 1 - tail]) tail++
+    v.dispatch({ changes: { from, to: now.length - tail, insert: value.slice(from, value.length - tail) } })
   }, [value])
 
   useEffect(() => {

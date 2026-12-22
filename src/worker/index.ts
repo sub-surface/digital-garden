@@ -1,5 +1,5 @@
 import { Env, RouteCtx } from "./types"
-import { corsHeaders, applyApiHeaders, jsonResponse, supabaseRest, verifyAuth } from "./lib"
+import { corsHeaders, applyApiHeaders, checkBanStatus, jsonResponse, supabaseRest, verifyAuth } from "./lib"
 import { getContentIndex, getOgManifest, slugFromPathname, resolveSlugCaseInsensitive, injectMetaTags, getPrerenderFragment, injectPrerender } from "./meta"
 import { handleAuthMe, handleUpdateProfile, handleAvatarUpload, handleAvatar, handleRegister } from "./auth"
 import { handleSubmit, handleEdit, handleNew, handleBookmarks, handleLockStatus, handleUserProfile } from "./wiki"
@@ -9,7 +9,7 @@ import {
   handleGifSearch, handleChessGif, handleUserClaim, handleClaimBySlug,
 } from "./chat"
 import { handleChatCommand } from "./chatBot"
-import { checkBanStatus } from "./chat"
+
 import { handleApiKeys } from "./keys"
 import { handleAdmin } from "./admin"
 import { addSecurityHeaders } from "./security"
@@ -27,7 +27,8 @@ import { handleDeskCapture, handleDeskGet, handleDeskPut } from "./desk"
  * Route table with declarative middleware:
  *  - auth: "user" resolves + requires a logged-in user; "admin" additionally
  *    requires role === "admin". Handlers receive the resolved user via ctx.auth
- *    and never call verifyAuth themselves.
+ *    and never call verifyAuth themselves. API keys never pass "admin": verifyAuth
+ *    caps a key's role at "editor", so admin work needs a signed-in session.
  *  - Write methods (POST/PUT/PATCH/DELETE) are rate-limited per user/IP when
  *    the WRITE_LIMITER binding is configured (no-op otherwise).
  *  - Bans: every authenticated write from a currently-banned user is refused
@@ -91,7 +92,7 @@ const routes: Route[] = [
   { pattern: /^\/api\/(keys|admin\/api-keys)(\/[^/]+)?$/, auth: "user", allowBanned: true, handler: handleApiKeys },
 
   { pattern: /^\/api\/admin\//, auth: "admin", handler: handleAdmin },
-  // The /write desk (owner's daily notes): drafts in Supabase, commit on demand.
+  // The /write desk (owner's daily notes): drafts in D1, commit on demand.
   { method: "GET", pattern: /^\/api\/write\/font\/(regular|semibold)$/, handler: handleWriteFont },
   { method: "GET", pattern: /^\/api\/write\/days$/, auth: "admin", handler: handleWriteDays },
   { method: "GET", pattern: /^\/api\/write\/day\/([0-9-]{10})$/, auth: "admin", handler: handleWriteDayGet },
@@ -125,7 +126,7 @@ async function dispatch(request: Request, env: Env, ctx: ExecutionContext, url: 
       const auth = route.auth ? await verifyAuth(request, env, waitUntil) : null
       if (route.auth && !auth) return jsonResponse({ error: "Unauthorized" }, 401)
       if (route.auth === "admin" && auth!.role !== "admin") {
-        return jsonResponse({ error: "Admin access required" }, 403)
+        return jsonResponse({ error: auth!.apiKeyId ? "API keys can't do admin work: sign in instead" : "Admin access required" }, 403)
       }
 
       const isWrite = WRITE_METHODS.has(request.method)

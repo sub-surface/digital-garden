@@ -2,8 +2,8 @@
  * The chat's live connection: one WebSocket per room, shared by everything on
  * the page that listens to that room (the message list, the typing line).
  * Served by a Durable Object per room (src/worker/chatLive.ts); replaces
- * Supabase Realtime. Reconnects with backoff, and tells listeners when it has
- * reconnected so they can fetch what they missed.
+ * Supabase Realtime. Reconnects with backoff, and tells listeners every time it
+ * opens, the first included, so they can fetch what was said before it did.
  *
  * The access token rides in the sub-protocol list: a browser WebSocket can't
  * set an Authorization header, and a token in the URL would end up in logs.
@@ -15,9 +15,10 @@ export type LiveEvent =
   | { type: "message"; message: ChatMessage }
   | { type: "edit"; id: string; body: string; edited_at: string }
   | { type: "delete"; id: string }
+  | { type: "purge"; ids: string[]; reactions: { message_id: string; emote: string }[] }
   | { type: "reaction"; message_id: string; emote: string; user_id: string; op: "add" | "remove" }
   | { type: "typing"; user_id: string; username: string | null; typing: boolean }
-  | { type: "reconnected" }
+  | { type: "connected" }
 
 type Listener = (e: LiveEvent) => void
 
@@ -27,7 +28,6 @@ interface Conn {
   retry: number
   timer: ReturnType<typeof setTimeout> | null
   ping: ReturnType<typeof setInterval> | null
-  everOpen: boolean
   closed: boolean
 }
 
@@ -50,8 +50,7 @@ function connect(room: string, c: Conn) {
     c.ws = ws
     ws.onopen = () => {
       c.retry = 0
-      if (c.everOpen) c.listeners.forEach((l) => l({ type: "reconnected" }))
-      c.everOpen = true
+      c.listeners.forEach((l) => l({ type: "connected" }))
       // Keep idle proxies from dropping the socket.
       c.ping = setInterval(() => { if (ws.readyState === WebSocket.OPEN) ws.send('{"type":"ping"}') }, 30_000)
     }
@@ -80,7 +79,7 @@ function schedule(room: string, c: Conn) {
 export function subscribeRoom(room: string, listener: Listener): () => void {
   let c = conns.get(room)
   if (!c) {
-    c = { ws: null, listeners: new Set(), retry: 0, timer: null, ping: null, everOpen: false, closed: false }
+    c = { ws: null, listeners: new Set(), retry: 0, timer: null, ping: null, closed: false }
     conns.set(room, c)
     connect(room, c)
   }

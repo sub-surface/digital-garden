@@ -33,7 +33,12 @@
   user-select: none;
 }
 
-.cellGroup { cursor: pointer; }
+.cellGroup {
+  cursor: pointer;
+  outline: none;
+
+  &:focus-visible .hex { stroke: var(--color-accent-base); stroke-width: 3; }
+}
 
 .hex {
   fill: rgba(255, 255, 255, 0.04);

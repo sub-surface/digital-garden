@@ -4,8 +4,10 @@ import { createPortal } from "react-dom"
 import type { ChatMessage, ChatReaction } from "@/types/chat"
 import { parseMessageBody, parseMessageBodyWithFootnotes } from "@/lib/parseMessageBody"
 import { type EmoteEntry, fetchEmoteIndex, getEmoteCache, emoteSrc } from "@/lib/emoteIndex"
+import { VIDEO_IFRAME_ALLOW, videoEmbedFromUrl } from "@/lib/videoEmbed"
 import { ImageLightbox } from "../reader/ImageLightbox"
 import { EmotePopup } from "./EmotePopup"
+import { Emote } from "./Emote"
 import styles from "./Chat.module.scss"
 
 // Textareas size to their text in CSS where field-sizing exists (Chat.module.scss).
@@ -49,6 +51,8 @@ interface Props {
   onPin?: (messageId: string) => void
   isAdmin?: boolean
   isOwn?: boolean
+  /** A bot's reply to this reader: theirs to delete, not to edit. */
+  isOwnBot?: boolean
   isEditing?: boolean
   reactions?: ChatReaction[]
 }
@@ -80,26 +84,32 @@ function getInitials(name: string): string {
 
 function YouTubeThumbnail({ videoId, url }: { videoId: string; url: string }) {
   const [loaded, setLoaded] = useState(false)
-  return loaded ? (
-    <iframe
-      className={styles.embedIframe}
-      src={`https://www.youtube.com/embed/${videoId}`}
-      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-      allowFullScreen
-    />
-  ) : (
-    <button className={styles.ytThumb} onClick={() => setLoaded(true)} aria-label="Play video">
-      <img
-        src={`https://img.youtube.com/vi/${videoId}/0.jpg`}
-        alt="YouTube thumbnail"
-        className={styles.embedImg}
-        onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = "none" }}
-      />
-      <span className={styles.ytPlay}>&#9654;</span>
-      <a href={url} target="_blank" rel="noopener noreferrer" className={styles.ytLink} onClick={e => e.stopPropagation()}>
-        {url}
-      </a>
-    </button>
+  // The CSP only frames the hosts videoEmbedFromUrl returns.
+  const embed = videoEmbedFromUrl(url)
+  return (
+    <div className={styles.ytBlock}>
+      {embed && (loaded ? (
+        <iframe
+          className={styles.embedIframe}
+          src={embed.src}
+          title="YouTube video"
+          allow={VIDEO_IFRAME_ALLOW}
+          allowFullScreen
+        />
+      ) : (
+        <button type="button" className={styles.ytThumb} onClick={() => setLoaded(true)} aria-label="Play video">
+          <img
+            src={`https://img.youtube.com/vi/${videoId}/0.jpg`}
+            alt=""
+            className={styles.embedImg}
+            onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = "none" }}
+          />
+          <span className={styles.ytPlay}>&#9654;</span>
+        </button>
+      ))}
+      {/* Stays when the player is up: some videos can't be embedded. */}
+      <a href={url} target="_blank" rel="noopener noreferrer" className={styles.ytLink}>{url}</a>
+    </div>
   )
 }
 
@@ -164,21 +174,7 @@ function renderInlineSnippet(body: string, maxLen: number): ReactNode[] {
   const truncated = body.length > maxLen ? body.slice(0, maxLen) + "..." : body
   const tokens = parseMessageBody(truncated)
   return tokens.map((tok, i) => {
-    if (tok.type === "emote") {
-      return (
-        <img
-          key={i}
-          src={emoteSrc(tok.name)}
-          alt={`:${tok.name}:`}
-          className={styles.emote}
-          style={{ height: "1em" }}
-          onError={(e) => {
-            const img = e.currentTarget as HTMLImageElement
-            img.replaceWith(document.createTextNode(`:${tok.name}:`))
-          }}
-        />
-      )
-    }
+    if (tok.type === "emote") return <Emote key={i} name={tok.name} style={{ height: "1em" }} />
     if (tok.type === "text") return <span key={i}>{tok.value}</span>
     if (tok.type === "url") return <span key={i}>{tok.label}</span>
     return null
@@ -220,23 +216,9 @@ function MessageBodyRenderer({
       if (tok.type === "footnote-ref") return (
         <sup key={key} className={styles.footnoteRef}>{tok.index}</sup>
       )
-      if (tok.type === "emote") {
-        const src = emoteSrc(tok.name)
-        return (
-          <img
-            key={key}
-            src={src}
-            alt={`:${tok.name}:`}
-            className={styles.emote}
-            style={{ cursor: "pointer" }}
-            onClick={(e) => onEmoteClick?.(tok.name, src, e)}
-            onError={(e) => {
-              const img = e.currentTarget as HTMLImageElement
-              img.replaceWith(document.createTextNode(`:${tok.name}:`))
-            }}
-          />
-        )
-      }
+      if (tok.type === "emote") return (
+        <Emote key={key} name={tok.name} style={{ cursor: "pointer" }} onClick={(src, e) => onEmoteClick?.(tok.name, src, e)} />
+      )
       if (tok.type === "image") return (
         <LazyEmbed key={key}>
           <img
@@ -326,7 +308,7 @@ function MessageBodyRenderer({
   )
 }
 
-export function MessageRow({ msg, compact = false, onReply, onReact, onDelete, onEdit, onCancelEdit, onPin, isAdmin, isOwn, isEditing: isEditingProp, reactions, onUsernameClick }: Props & { onUsernameClick?: (username: string, el: HTMLElement) => void }) {
+export function MessageRow({ msg, compact = false, onReply, onReact, onDelete, onEdit, onCancelEdit, onPin, isAdmin, isOwn, isOwnBot, isEditing: isEditingProp, reactions, onUsernameClick }: Props & { onUsernameClick?: (username: string, el: HTMLElement) => void }) {
   const username = msg.profiles?.username ?? "unknown"
   const avatarUrl = msg.profiles?.avatar_url ?? null
   const nameColor = msg.profiles?.name_color?.match(/^#[0-9a-fA-F]{3,8}$/)
@@ -541,7 +523,7 @@ export function MessageRow({ msg, compact = false, onReply, onReact, onDelete, o
               {msg.pinned_at ? "unpin" : "pin"}
             </button>
           )}
-          {(isOwn || isAdmin) && (
+          {(isOwn || isOwnBot || isAdmin) && (
             <button className={styles.deleteBtn} onClick={() => onDelete?.(msg.id)} aria-label="Delete">del</button>
           )}
         </div>

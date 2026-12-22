@@ -223,7 +223,12 @@ interface OSStore {
   isStartOpen: boolean
 
   openWindow: (input: OpenWindowInput) => void
+  /** Close it now. For the program's own use; people get requestClose. */
   closeWindow: (id: string) => void
+  /** Close it as someone asked, unless it has unsaved work they'd rather keep. */
+  requestClose: (id: string) => void
+  /** What closing this window would lose (null: nothing). */
+  setUnsaved: (id: string, warning: string | null) => void
   focusWindow: (id: string) => void
   /** Restore a minimized window if needed, then bring it to the front. */
   activateWindow: (id: string) => void
@@ -238,6 +243,9 @@ interface OSStore {
   setStartOpen: (open: boolean) => void
   closeAll: () => void
 }
+
+/** Not state: nothing draws it, it's only read when a window is asked to close. */
+const unsaved = new Map<string, string>()
 
 const DEFAULT_W = 620
 const DEFAULT_H = 460
@@ -302,7 +310,19 @@ export const useOS = create<OSStore>((set, get) => ({
     if (!silent && settings.soundEnabled && settings.soundEvents?.open) playOSSound("open", settings.soundVolume)
   },
 
+  setUnsaved: (id, warning) => {
+    if (warning) unsaved.set(id, warning)
+    else unsaved.delete(id)
+  },
+
+  requestClose: (id) => {
+    const warning = unsaved.get(id)
+    if (warning && !window.confirm(warning)) return
+    get().closeWindow(id)
+  },
+
   closeWindow: (id) => {
+    unsaved.delete(id)
     const exists = get().windows.some((w) => w.id === id)
     set((s) => ({ windows: s.windows.filter((w) => w.id !== id) }))
     const settings = useOSSettings.getState()
@@ -446,6 +466,8 @@ function uniqueFileName(files: OSFile[], requested: string, excludeId?: string, 
   return `${base} (${index})${ext}`
 }
 
+const FILES_KEY = "subsurfaces95-files"
+
 export const useOSFiles = create<OSFilesStore>()(
   persist(
     (set, get) => ({
@@ -549,13 +571,21 @@ export const useOSFiles = create<OSFilesStore>()(
       clearFiles: () => set({ files: [], folders: [] }),
     }),
     {
-      name: "subsurfaces95-files",
+      name: FILES_KEY,
       version: OS_PERSIST_VERSION,
       migrate: (persisted) => persisted as OSFilesStore,
       partialize: (state) => ({ files: state.files, folders: state.folders }),
     },
   ),
 )
+
+// The whole folder is saved as one value, so a tab that hasn't seen the other
+// tab's documents would erase them with its next save. Take them in as they land.
+if (typeof window !== "undefined") {
+  window.addEventListener("storage", (e) => {
+    if (e.key === FILES_KEY && e.newValue) void useOSFiles.persist.rehydrate()
+  })
+}
 
 interface OSMediaStore {
   savedPlaylists: Record<string, string[]>

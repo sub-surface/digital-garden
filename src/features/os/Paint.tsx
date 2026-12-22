@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { useOS, useOSFiles } from "./osStore"
+import { useUnsaved } from "@/rooms/programHost"
 import type { AppProps } from "./appTypes"
 import {
   PAINT_FOLDER,
@@ -78,6 +79,15 @@ export function PaintApp({ args, windowId }: AppProps) {
   const [future, setFuture] = useState<PaintDocument[]>([])
   const [dirty, setDirty] = useState(false)
   const [status, setStatus] = useState(file ? `Opened ${file.name}` : "New local picture")
+  useUnsaved(dirty ? `"${name.trim() || "Untitled"}" has unsaved changes. Close Paint and lose them?` : null)
+
+  // The same picture saved from another tab: show it, unless this one has been drawn on.
+  const seenContent = useRef(file?.content)
+  useEffect(() => {
+    if (!file || file.content === seenContent.current) return
+    seenContent.current = file.content
+    if (!dirty) setPicture(parsePaintDocument(file.content))
+  }, [file, dirty])
 
   useEffect(() => {
     if (canvasRef.current) drawPicture(canvasRef.current, picture, grid)

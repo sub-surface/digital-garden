@@ -89,7 +89,8 @@ See `CLAUDE.md` for the developer reference and `docs/index.md` for the docs map
 ## Stack
 
 React 19, Vite 6, TanStack Router, MDX, Zustand, SCSS modules. D3 + Canvas 2D for the knowledge
-graph. FlexSearch for search. Supabase for auth and chat. Deployed as a Cloudflare Worker.
+graph. FlexSearch for search. Supabase for sign-in. Deployed as a Cloudflare
+Worker, with D1, R2 and Durable Objects for everything stored and for chat.
 
 ## License
 

@@ -131,9 +131,11 @@ function useAuthController(): AuthContextValue {
 
     supabase.auth.getSession().then(({ data: { session: initial } }) => applySession(initial))
 
-    // Fallback: detect recovery tokens in URL hash (implicit flow from email links)
-    // PKCE's detectSessionInUrl only checks query params, not hash fragments,
-    // so we must manually parse and exchange hash tokens via setSession().
+    // Fallback: sign-in tokens in the URL hash (links sent from the Supabase
+    // dashboard; ours are PKCE and carry ?code=, which only works in the browser
+    // that asked). Anyone can put their own tokens in a link, and whoever opens
+    // it would then be writing into that person's account, so say whose it is
+    // and ask before signing in.
     const hash = window.location.hash
     if (hash.includes("access_token=")) {
       const params = new URLSearchParams(hash.substring(1))
@@ -143,19 +145,27 @@ function useAuthController(): AuthContextValue {
       // or not — a failed exchange used to leave them sitting in the URL.
       window.history.replaceState(null, "", window.location.pathname + window.location.search)
       if (accessToken && refreshToken) {
-        supabase.auth.setSession({
-          access_token: accessToken,
-          refresh_token: refreshToken,
-        }).then(({ data: { session: newSession }, error }) => {
+        void (async () => {
+          const { data: { user }, error: unknown } = await supabase.auth.getUser(accessToken)
+          if (unknown || !user) {
+            console.error("[auth] could not read link tokens:", unknown?.message ?? "no user")
+            return
+          }
+          const { data: { session: current } } = await supabase.auth.getSession()
+          if (current?.user.id !== user.id && !window.confirm(
+            `This link signs you in as ${user.email ?? "an account with no email"}. Only continue if that's your account and you asked for the link.`,
+          )) return
+          const { data: { session: newSession }, error } = await supabase.auth.setSession({
+            access_token: accessToken,
+            refresh_token: refreshToken,
+          })
           if (error || !newSession) {
             console.error("[auth] could not exchange link tokens:", error?.message ?? "no session")
             return
           }
           // Recovery flow — redirect to profile for password reset
-          if (params.get("type") === "recovery") {
-            window.location.replace("/profile")
-          }
-        })
+          if (params.get("type") === "recovery") window.location.replace("/profile")
+        })().catch((e) => console.error("[auth] could not sign in from the link:", e))
       }
     }
 

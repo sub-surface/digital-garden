@@ -1,16 +1,20 @@
-import { useState, useEffect } from "react"
+import { useState, useEffect, useRef } from "react"
 import { useAuth } from "@/hooks/useAuth"
 import { WikiMarkdownEditor } from "../WikiMarkdownEditor"
 import { WikiAuthModal } from "./WikiAuthModal"
 import { useStore } from "@/store"
 import { resolveSlug } from "@/lib/content-loader"
-import { apiPost, apiErrorMessage } from "@/lib/api"
+import { ApiError, apiPost, apiErrorMessage } from "@/lib/api"
 import { useTurnstile } from "@/hooks/useTurnstile"
+import { readDraft, useWikiDraft } from "./useWikiDraft"
 
 
 interface Props {
   slug: string
 }
+
+/** An unsent edit, and the page source it was made from. */
+interface EditDraft { content: string; base: string; editSummary: string }
 
 function computeChangeSummary(original: string, current: string): { added: number; removed: number } {
   const origLines = original.split("\n")
@@ -28,7 +32,12 @@ function computeChangeSummary(original: string, current: string): { added: numbe
   return { added, removed }
 }
 
+/** Keyed by page, so nothing of one page's edit can end up in another's. */
 export function WikiEditPage({ slug }: Props) {
+  return <EditForm key={slug} slug={slug} />
+}
+
+function EditForm({ slug }: Props) {
   const { session, role, loading } = useAuth()
   const [showAuth, setShowAuth] = useState(false)
   const [content, setContent] = useState("")
@@ -40,33 +49,54 @@ export function WikiEditPage({ slug }: Props) {
   const [error, setError] = useState<string | null>(null)
   const [editSummary, setEditSummary] = useState("")
 
+  /** The page as it is on master now, when that isn't what this edit was made from. */
+  const [conflict, setConflict] = useState<string | null>(null)
+  const [restored, setRestored] = useState(false)
+
   const contentIndex = useStore((s) => s.contentIndex)
+  const resolvedKey = contentIndex ? (resolveSlug(slug, contentIndex) ?? slug) : slug
+  const contentPath = contentIndex?.[resolvedKey]?.contentPath || `${resolvedKey}.md`
+
+  const draftKey = `wiki-edit-draft:${slug.toLowerCase()}`
+  const hasChanges = content !== originalContent
+  const { failed: draftFailed } = useWikiDraft<EditDraft>(draftKey, loadingContent || loadError
+    ? undefined
+    : result || !hasChanges ? null : { content, base: originalContent, editSummary })
+
+  // The index can arrive after the page does and point somewhere else; by then
+  // there may be an edit under way, which nothing fetched may replace.
+  const edited = useRef(false)
+  useEffect(() => { edited.current = hasChanges })
 
   useEffect(() => {
+    if (edited.current) return
+    let current = true
     async function fetchContent() {
       setLoadingContent(true)
       setLoadError(null)
       try {
-        const resolvedKey = contentIndex ? (resolveSlug(slug, contentIndex) ?? slug) : slug
-        const meta = contentIndex?.[resolvedKey]
-        const contentPath = meta?.contentPath || `${resolvedKey}.md`
-
         const res = await fetch(`/content/${contentPath}`)
         if (!res.ok) throw new Error(`Failed to fetch page content`)
         const ct = res.headers.get("content-type") || ""
         if (ct.includes("text/html")) throw new Error("Page source not found")
         const text = await res.text()
-        setContent(text)
-        setOriginalContent(text)
-      } catch (e: any) {
-        setLoadError(e.message)
+        if (!current) return
+        const kept = readDraft<EditDraft>(draftKey)
+        const mine = kept && typeof kept.content === "string" && typeof kept.base === "string" && kept.content !== text ? kept : null
+        setContent(mine?.content ?? text)
+        setOriginalContent(mine?.base ?? text)
+        setEditSummary(mine?.editSummary ?? "")
+        setRestored(Boolean(mine))
+        setConflict(null)
+      } catch (e) {
+        if (current) setLoadError(e instanceof Error ? e.message : String(e))
       } finally {
-        setLoadingContent(false)
+        if (current) setLoadingContent(false)
       }
     }
-    fetchContent()
-  }, [slug, contentIndex])
-
+    void fetchContent()
+    return () => { current = false }
+  }, [contentPath, draftKey])
 
   const turnstile = useTurnstile(Boolean(session && role !== "pending"))
   const turnstileToken = turnstile.token
@@ -78,20 +108,22 @@ export function WikiEditPage({ slug }: Props) {
     try {
       const data = await apiPost<{ prUrl?: string }>("/api/edit", {
         slug,
+        base: originalContent,
         content,
         turnstileToken,
         editSummary: editSummary.trim(),
       }, { token: session.access_token })
       if (data.prUrl) setResult({ prUrl: data.prUrl })
     } catch (e) {
-      setError(apiErrorMessage(e, "Submission failed."))
+      const current = e instanceof ApiError && e.status === 409 ? (e.body as { current?: unknown } | undefined)?.current : undefined
+      if (typeof current === "string") setConflict(current)
+      else setError(apiErrorMessage(e, "Submission failed."))
       turnstile.reset()
     } finally {
       setSubmitting(false)
     }
   }
 
-  const hasChanges = content !== originalContent
   const changeSummary = hasChanges ? computeChangeSummary(originalContent, content) : null
 
   if (!loading && !session) {
@@ -148,6 +180,18 @@ export function WikiEditPage({ slug }: Props) {
 
       {!loadingContent && !loadError && (
         <>
+          {restored && (
+            <p className="wiki-form-hint" role="status">
+              This is your unsent edit, kept from last time.{" "}
+              <button
+                type="button"
+                className="wiki-form-btn wiki-form-btn-secondary"
+                onClick={() => { setContent(originalContent); setEditSummary(""); setRestored(false) }}
+              >
+                Undo it
+              </button>
+            </p>
+          )}
           <WikiMarkdownEditor
             value={content}
             onChange={setContent}
@@ -186,12 +230,30 @@ export function WikiEditPage({ slug }: Props) {
           </div>
 
           {error && <div className="wiki-form-error">&gt; {error}</div>}
+          {draftFailed && <div className="wiki-form-error">&gt; This browser couldn't keep a copy of your edit. Copy it somewhere before you leave.</div>}
+          {conflict !== null && (
+            <div className="wiki-form-error" role="alert">
+              <p>&gt; Someone else's change to this page was merged after you opened it. Nothing was submitted, and your text is still above.</p>
+              <details>
+                <summary>The page as it is now</summary>
+                <textarea className="wiki-form-textarea" readOnly rows={14} value={conflict} aria-label="The page as it is now" />
+              </details>
+              <p>Copy across what's different, so your edit doesn't undo it. Then carry on and submit again.</p>
+              <button
+                type="button"
+                className="wiki-form-btn wiki-form-btn-secondary"
+                onClick={() => { setOriginalContent(conflict); setConflict(null) }}
+              >
+                I've brought my text up to date
+              </button>
+            </div>
+          )}
 
           <div className="wiki-form-actions">
             <button
               className="wiki-form-btn"
               onClick={handleSubmit}
-              disabled={submitting || !turnstileToken || !hasChanges || !editSummary.trim()}
+              disabled={submitting || !turnstileToken || !hasChanges || !editSummary.trim() || conflict !== null}
             >
               {submitting ? "Submitting..." : "Submit Edit"}
             </button>

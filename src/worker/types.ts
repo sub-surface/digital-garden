@@ -48,6 +48,8 @@ export interface AuthUser {
   avatar_url: string | null
   created_at: string | null
   name_color: string | null
+  /** Set when the request was authenticated by an API key rather than a session. */
+  apiKeyId?: string
 }
 
 export interface ChatMessage {

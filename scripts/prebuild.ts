@@ -75,6 +75,7 @@ interface NoteMeta {
 interface Model {
   index: Record<string, NoteMeta>
   files: string[]           // absolute paths of included content files
+  heldMedia: Set<string>    // daily-* images only a held-back day uses (lowercase names)
   linkMap: Map<string, string[]>
   resolveLink: (raw: string) => string | null
 }
@@ -175,15 +176,24 @@ function scan(): Model {
   const files: string[] = []
   const linkMap = new Map<string, string[]>()
   let privateCount = 0
+  const dailyMedia = { shown: new Set<string>(), held: new Set<string>() }
+  const collectMedia = (raw: string, into: Set<string>) => {
+    for (const m of raw.matchAll(/\bdaily-[a-z0-9-]+\.(?:png|jpe?g|gif|webp|avif)\b/gi)) into.add(m[0].toLowerCase())
+  }
 
   for (const file of allFiles) {
     const raw = fs.readFileSync(file, "utf-8")
     const { data, content } = matter(raw)
 
     // Content policy: `private: true` frontmatter excludes the note entirely.
-    if (data.private === true) { privateCount++; continue }
+    if (data.private === true) {
+      privateCount++
+      if (isOptIn(file)) collectMedia(raw, dailyMedia.held)
+      continue
+    }
     // Opt-in folders (Daily/): only notes marked `public: true` are published.
-    if (isOptIn(file) && data.public !== true) continue
+    if (isOptIn(file) && data.public !== true) { collectMedia(raw, dailyMedia.held); continue }
+    collectMedia(raw, dailyMedia.shown)
 
     const slug = slugifyPath(path.relative(CONTENT_DIR, file))
     const folder = slug.includes("/") ? slug.split("/").slice(0, -1).join("/") : undefined
@@ -253,7 +263,11 @@ function scan(): Model {
     meta.backlinks = [...new Set(meta.backlinks)]
   }
 
-  return { index, files, linkMap, resolveLink }
+  // Media is copied whole, so a held-back day's images would be public by URL.
+  const heldMedia = new Set([...dailyMedia.held].filter((name) => !dailyMedia.shown.has(name)))
+  if (heldMedia.size) console.log(`  ${heldMedia.size} image(s) held back with their unpublished daily notes`)
+
+  return { index, files, heldMedia, linkMap, resolveLink }
 }
 
 // System pages (arcade games, HeXO, SIGIL, Collider, Apparatus, chess, graph…)
@@ -381,6 +395,7 @@ function emitAlbums() {
     for (const albumFile of albumFiles) {
       const raw = fs.readFileSync(path.join(PHOTOS_DIR, albumFile), "utf-8")
       const { data } = matter(raw)
+      if (data.private === true) continue // the same policy scan() applies to notes
       albums.push({
         slug: albumFile.replace(/\.md$/, "").toLowerCase().replace(/\s+/g, "-"),
         title: data.title ?? albumFile.replace(/\.md$/, ""),
@@ -410,7 +425,7 @@ function emitPublicContentCopies({ files }: Model) {
   console.log(`  public/content/: ${files.length} files copied`)
 }
 
-function emitMediaAndDimensions() {
+function emitMediaAndDimensions({ heldMedia }: Model) {
   const mediaDir = path.join(CONTENT_DIR, "Media")
   if (!fs.existsSync(mediaDir)) return
 
@@ -421,6 +436,7 @@ function emitMediaAndDimensions() {
       const srcPath = path.join(src, entry.name)
       const destPath = path.join(dest, entry.name)
       if (entry.isDirectory()) copyDirRecursive(srcPath, destPath)
+      else if (heldMedia.has(entry.name.toLowerCase())) fs.rmSync(destPath, { force: true }) // a copy from when it was public
       else fs.copyFileSync(srcPath, destPath)
     }
   }
@@ -518,6 +534,8 @@ function emitMediaAndDimensions() {
       const rel = relPrefix ? `${relPrefix}/${entry.name}` : entry.name
       if (entry.isDirectory()) {
         scanDimensions(abs, rel)
+      } else if (heldMedia.has(entry.name.toLowerCase())) {
+        continue
       } else if (DIMENSION_EXTS.has(path.extname(entry.name).toLowerCase())) {
         try {
           const dims = getNativeImageDimensions(fs.readFileSync(abs))
@@ -698,7 +716,7 @@ async function main() {
 
   // Image dimensions first: the note renderer (rehype-image-paths) reads
   // public/image-dimensions.json while rendering, for width/height (CLS).
-  emitMediaAndDimensions()
+  emitMediaAndDimensions(model)
 
   // Pre-render static HTML fragments (ROADMAP §5 / SSG Pipeline Phase 1)
   const prerender = await emitPrerender(model, CONTENT_DIR, PUBLIC_DIR)
@@ -713,6 +731,15 @@ async function main() {
   emitAlbums()
   emitEmoteIndex()
   emitOgImages()
+
+  // Said last, so it isn't scrolled away. A deploy must not go out with a note
+  // missing; a local build carries on, so the rest can still be worked on.
+  if (prerender.failed.length) {
+    const list = prerender.failed.map((f) => `  ${f.slug}: ${f.error}`).join("\n")
+    const message = `${prerender.failed.length} note(s) failed to render:\n${list}`
+    if (process.env.CI || process.env.WORKERS_CI) throw new Error(message)
+    console.error(`\n[prerender] ${message}\n(This would fail the build in CI.)\n`)
+  }
 
   console.log("Prebuild complete.")
 }

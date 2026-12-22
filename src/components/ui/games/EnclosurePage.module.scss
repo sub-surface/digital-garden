@@ -98,6 +98,14 @@
 
 .dot { fill: var(--color-text); opacity: 0.22; }
 
+// Where the arrow keys are
+.cursor {
+  fill: none;
+  stroke: var(--color-text);
+  stroke-width: 2px;
+  pointer-events: none;
+}
+
 .field {
   fill: var(--ink);
   fill-opacity: 0.16;

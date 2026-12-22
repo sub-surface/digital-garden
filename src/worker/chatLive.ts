@@ -11,26 +11,45 @@
  */
 import { DurableObject } from "cloudflare:workers"
 import type { Env } from "./types"
-import { ALLOWED_ORIGINS, jsonResponse, siteDb, verifyAuth } from "./lib"
+import { ALLOWED_ORIGINS, checkBanStatus, jsonResponse, siteDb, verifyAuth } from "./lib"
 
 const PROTOCOL = "subsurfaces.chat"
+/** A socket's typing signal is relayed at most this often. */
+const TYPING_EVERY_MS = 500
 
-interface Who { id: string; username: string | null }
+interface Who {
+  id: string
+  username: string | null
+  /** The API key that opened the socket, if one did. */
+  key?: string
+  /** Last relayed typing signal, for the throttle. */
+  typing?: boolean
+  typedAt?: number
+}
 
 export type LiveEvent =
   | { type: "message"; message: unknown }
   | { type: "edit"; id: string; body: string; edited_at: string }
   | { type: "delete"; id: string }
+  /** A banned user's messages (and reactions) are gone from this room. */
+  | { type: "purge"; ids: string[]; reactions: { message_id: string; emote: string }[] }
   | { type: "reaction"; message_id: string; emote: string; user_id: string; op: "add" | "remove" }
   | { type: "typing"; user_id: string; username: string | null; typing: boolean }
 
 export class ChatRoom extends DurableObject<Env> {
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env)
+    // The client pings every 30 s (lib/chatLive.ts). Answered by the runtime, the
+    // ping doesn't wake a hibernating room.
+    this.ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('{"type":"ping"}', '{"type":"pong"}'))
+  }
+
   async fetch(request: Request): Promise<Response> {
     if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") return new Response("expected a websocket", { status: 426 })
     const who = JSON.parse(request.headers.get("X-Chat-User") ?? "null") as Who | null
     if (!who?.id) return new Response("no user", { status: 400 })
     const { 0: client, 1: server } = new WebSocketPair()
-    this.ctx.acceptWebSocket(server)
+    this.ctx.acceptWebSocket(server, [`user:${who.id}`, ...(who.key ? [`key:${who.key}`] : [])])
     server.serializeAttachment(who)
     return new Response(null, { status: 101, webSocket: client, headers: { "Sec-WebSocket-Protocol": PROTOCOL } })
   }
@@ -38,6 +57,15 @@ export class ChatRoom extends DurableObject<Env> {
   /** RPC from the Worker: send one event to everyone in the room. */
   async broadcast(event: string): Promise<number> {
     return this.send(event)
+  }
+
+  /** RPC from the Worker: hang up on every socket with this tag (`user:<id>` or `key:<id>`). */
+  async hangUp(tag: string): Promise<number> {
+    const sockets = this.ctx.getWebSockets(tag)
+    for (const ws of sockets) {
+      try { ws.close(4003, "access withdrawn") } catch { /* already closing */ }
+    }
+    return sockets.length
   }
 
   private send(text: string, except?: WebSocket): number {
@@ -56,7 +84,13 @@ export class ChatRoom extends DurableObject<Env> {
     if (data.type === "ping") { ws.send('{"type":"pong"}'); return }
     if (data.type === "typing") {
       const who = ws.deserializeAttachment() as Who
-      const event: LiveEvent = { type: "typing", user_id: who.id, username: who.username, typing: data.typing === true }
+      const typing = data.typing === true
+      const now = Date.now()
+      // One frame fans out to the whole room, so a flood is dropped here:
+      // "typing" at most twice a second, "stopped" only after a "typing".
+      if (typing ? now - (who.typedAt ?? 0) < TYPING_EVERY_MS : !who.typing) return
+      ws.serializeAttachment({ ...who, typing, typedAt: typing ? now : who.typedAt } satisfies Who)
+      const event: LiveEvent = { type: "typing", user_id: who.id, username: who.username, typing }
       this.send(JSON.stringify(event), ws)
     }
   }
@@ -80,6 +114,20 @@ export async function broadcastToRoom(env: Env, roomId: string, event: LiveEvent
   }
 }
 
+/** Hang up on everyone holding `tag` in every room: a socket is authorised only
+ * when it opens, so a ban or a revoked key has to reach the open ones. */
+export async function closeSockets(env: Env, tag: `user:${string}` | `key:${string}`): Promise<void> {
+  const rooms = env.CHAT_ROOMS
+  if (!rooms) return
+  try {
+    const { results } = await siteDb(env).prepare("SELECT id FROM rooms").all<{ id: string }>()
+    await Promise.all(results.map(({ id }) => rooms.get(rooms.idFromName(id)).hangUp(tag)
+      .catch((e: unknown) => console.error(`[chat] hanging up ${tag} in ${id} failed:`, e))))
+  } catch (e) {
+    console.error(`[chat] hanging up ${tag} failed:`, e)
+  }
+}
+
 /** GET /api/chat/live?room=<id>, as a WebSocket upgrade. Routed before the dispatcher (a 101 can't be re-wrapped). */
 export async function handleChatLive(request: Request, env: Env, url: URL): Promise<Response> {
   if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") return jsonResponse({ error: "Expected a WebSocket upgrade" }, 426)
@@ -93,6 +141,8 @@ export async function handleChatLive(request: Request, env: Env, url: URL): Prom
   if (!protocols.includes(PROTOCOL) || !token) return jsonResponse({ error: "Unauthorized" }, 401)
   const auth = await verifyAuth(new Request(url.toString(), { headers: { Authorization: `Bearer ${token}` } }), env)
   if (!auth) return jsonResponse({ error: "Unauthorized" }, 401)
+  const ban = await checkBanStatus(env, auth.id)
+  if (ban.banned) return jsonResponse({ error: ban.reason ?? "You are banned" }, 403)
 
   const room = url.searchParams.get("room") ?? ""
   if (!/^[a-z0-9][a-z0-9_-]{0,63}$/i.test(room)) return jsonResponse({ error: "Bad room" }, 400)
@@ -101,6 +151,6 @@ export async function handleChatLive(request: Request, env: Env, url: URL): Prom
 
   const stub = env.CHAT_ROOMS.get(env.CHAT_ROOMS.idFromName(room))
   return stub.fetch("https://chat-room/connect", {
-    headers: { Upgrade: "websocket", "X-Chat-User": JSON.stringify({ id: auth.id, username: auth.username } satisfies Who) },
+    headers: { Upgrade: "websocket", "X-Chat-User": JSON.stringify({ id: auth.id, username: auth.username, key: auth.apiKeyId } satisfies Who) },
   })
 }

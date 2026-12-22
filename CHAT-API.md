@@ -16,7 +16,10 @@ Authorization: Bearer sk_<your_key>               # an API key
 
 Create an API key in the chat UI (Settings, API Keys) or with `POST /api/keys` (below). Keys are
 SHA-256 hashed at rest, shown in plaintext once, never expire, and are revoked softly
-(`revoked_at`). Banned users get `403` when sending messages or running bot commands.
+(`revoked_at`). Banned users get `403` on every write.
+
+A key acts as its owner, but with **at most editor rights**: an admin's key can't use the admin
+endpoints, and no key can create another key (`403`; sign in instead).
 
 Write requests (POST/PUT/PATCH/DELETE under `/api`) are rate limited per user/IP (30 per minute at
 the time of writing); expect `429` and back off.
@@ -41,7 +44,8 @@ DELETE /api/chat/messages/:id/pin                admin
 
 Message bodies are limited to 2000 characters. Message objects carry denormalised author identity
 (`username`, `name_color`, `avatar_url`), a `profiles` summary, a `reply_to_message` snapshot and
-grouped `reactions`.
+grouped `reactions`. A bot's reply has the `user_id` `bot:<id of whoever called it>`: it can't be edited,
+and only that person or an admin can delete it.
 
 ```bash
 curl -X POST https://chat.subsurfaces.net/api/chat/messages \
@@ -69,7 +73,8 @@ POST   /api/chat/command                 { room_id, command, args[] }  persona b
 ```
 
 `/api/chat/command` runs the in-room persona bots (`debate`, `ask`/`chat`, `quote`, `yellowcard`,
-`tape`, `bothelp`); it posts as the bot persona and enforces a per-room debate cooldown.
+`tape`, `bothelp`); it posts as the bot persona and enforces a per-room debate cooldown. `args` is a
+list of strings, at most 2000 characters altogether (`400` otherwise); an unknown or archived room is `404`.
 
 ## API keys
 
@@ -91,19 +96,48 @@ frontmatter matches yours (`409` if already claimed by someone else).
 ## Moderation (admin accounts only)
 
 ```
-POST /api/chat/ban      { user_id, type: "temporary" | "permanent", duration_hours?, reason? }
-POST /api/chat/unban    { user_id }
+POST /api/chat/ban      { user_id | username, type: "temporary" | "permanent", duration_hours?, reason? }
+                                                          -> { ok, user_id, ban_expires_at }
+POST /api/chat/unban    { user_id | username }            -> { ok, user_id }
 POST/PATCH /api/chat/rooms[/:id]   create a room / archive-unarchive one
 ```
 
-A permanent ban hard-deletes the user's messages and reactions and anonymises their profile.
+A temporary ban needs `duration_hours` (up to 8760). A permanent ban hard-deletes the user's messages
+(and the bot replies they called up) and reactions, and anonymises their profile. That removes the
+username, so keep the `user_id` from the answer: it's the only way to unban them. Either kind closes
+the user's live connections. These need an admin's session, not an API key.
+
+In the chat itself: `/ban <username or id> [24h | 7d | permanent] [reason]` (24 hours if you don't
+say) and `/unban <username or id>`.
 
 ## Realtime
 
-Live messages come from [Supabase Realtime](https://supabase.com/docs/guides/realtime): subscribe to
-inserts on the `messages` table filtered by `room_id`. Inserted rows already include the denormalised
-author fields, so do not re-fetch to enrich them. Row-level security limits reads to authenticated
-sessions, so use a Supabase session token; `sk_` keys authenticate the Worker REST API only.
+Open a WebSocket per room (`src/worker/chatLive.ts`; the web client's side is `src/lib/chatLive.ts`).
+The token, a session token or an `sk_` key, goes in the sub-protocol list, because a browser can't set
+headers on a WebSocket and a token in the URL would end up in logs:
+
+```js
+const ws = new WebSocket(`wss://chat.subsurfaces.net/api/chat/live?room=${roomId}`, ["subsurfaces.chat", token])
+```
+
+The `Origin` header must be one of the site's own origins (`403` otherwise). A browser sends its own, so
+a web client on another domain has to poll the REST API; a bot or CLI can set the header itself.
+
+Each frame is one JSON event:
+
+```
+{ type: "message",  message }                          the full message object, author included
+{ type: "edit",     id, body, edited_at }
+{ type: "delete",   id }
+{ type: "purge",    ids, reactions: [{ message_id, emote }] }   a banned user's messages and reactions are gone
+{ type: "reaction", message_id, emote, user_id, op: "add" | "remove" }
+{ type: "typing",   user_id, username, typing }
+```
+
+The only things to send are `{"type":"typing","typing":true|false}` (relayed at most twice a second) and
+`{"type":"ping"}`, answered with `{"type":"pong"}`; send one every 30 seconds or so to keep the
+connection open. Post messages through the REST API. The socket keeps no history, so after a reconnect
+fetch the latest page again. Close code `4003` means access was withdrawn (a ban, or a revoked key).
 
 ## Notes
 

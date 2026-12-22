@@ -11,7 +11,7 @@ and gotchas are in [`../CLAUDE.md`](../CLAUDE.md); the one list of outstanding w
 |---|---|
 | [../ROADMAP.md](../ROADMAP.md) | The engineering docket: open technical work, grouped by area. |
 | [ideas.md](ideas.md) | The creative docket and the session plan. Start here for "what's next". |
-| [architecture.md](architecture.md) | Shells, layering, Worker, build pipeline, pre-rendering, backgrounds, headers/OG/perf, Supabase data. |
+| [architecture.md](architecture.md) | Shells, layering, Worker, build pipeline, pre-rendering, backgrounds, headers/OG/perf, where data lives. |
 | [garden.md](garden.md) | Main-site reading model, authoring syntax, MDX components, features, games. |
 | [wiki.md](wiki.md) | Wiki content rules, submit/edit flow, accounts and roles, claims, admin panel. |
 | [chat.md](chat.md) | Chat UI and backend, identity denormalisation, moderation, bots, terminal mode. |
@@ -24,7 +24,7 @@ and gotchas are in [`../CLAUDE.md`](../CLAUDE.md); the one list of outstanding w
 
 | Folder | Contents |
 |---|---|
-| [migrations/](migrations/) | Dated SQL for schema changes, applied by hand in the Supabase SQL Editor (REST cannot run DDL). Historical; never edit. |
+| [migrations/](migrations/) | SQL for schema changes: `d1/` holds the site database's numbered migrations (`npx wrangler d1 migrations apply subsurfaces --remote`); the dated files are for Supabase's `profiles`, run by hand in its SQL Editor. Never edit one that has been applied. |
 | [devlog/](devlog/README.md) | One log per work session (YAML, schema in its README). History; not rewritten. |
 | [archive/](archive/) | Shipped or superseded specs and plans, including the full OS-95, composer, SSG, boot-page, chamber/SIGIL, chess/arcade and chat design docs, the old iteration spec and the shipped-milestones record. Reference only. |
 

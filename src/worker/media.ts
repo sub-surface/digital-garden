@@ -29,7 +29,10 @@ export async function handleMusicAsset({ request, match }: RouteCtx): Promise<Re
     const value = upstream.headers.get(name)
     if (value) headers.set(name, value)
   }
-  headers.set("Cache-Control", "public, max-age=86400, stale-while-revalidate=604800")
+  // Only a file that was actually served may be kept for a day: a cached 404 or
+  // 503 would outlive the fault that caused it.
+  const served = upstream.ok || upstream.status === 304
+  headers.set("Cache-Control", served ? "public, max-age=86400, stale-while-revalidate=604800" : "no-store")
 
   return new Response(request.method === "HEAD" ? null : upstream.body, {
     status: upstream.status,

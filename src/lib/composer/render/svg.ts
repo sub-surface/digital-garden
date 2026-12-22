@@ -13,10 +13,11 @@ import { realizePlate } from "../realize"
 const LONG_EDGE = 1000
 const BASE_STROKE = 1.4
 
-// Escapes both text and attribute contexts (quotes included) — the seed can
-// become free-text via permalink codes (M5), so no interpolation is trusted.
-function esc(s: string): string {
-  return s
+// Escapes both text and attribute contexts (quotes included) — a plate can come
+// from a permalink, so every string that reaches the markup goes through here.
+// decodePlate checks plates too; this is what makes the renderer safe by itself.
+function esc(s: unknown): string {
+  return String(s)
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
@@ -49,7 +50,7 @@ function jhash(a: number, b: number): number {
 }
 
 function primToSvg(p: Prim, palette: Palette, m: Mapper, lineWeight: number, plotter = false): string {
-  const color = penColor(palette, p.pen)
+  const color = esc(penColor(palette, p.pen))
   const alpha = plotter ? 1 : p.alpha ?? 1
   const common = alpha < 1 ? ` opacity="${round(alpha)}"` : ""
   const dash = p.dash ? ` stroke-dasharray="${p.dash.map((d) => round(m.S(d))).join(",")}"` : ""
@@ -94,7 +95,7 @@ function primToSvg(p: Prim, palette: Palette, m: Mapper, lineWeight: number, plo
       const py = round(m.Y(p.y))
       const tracking = p.letterSpacing ? ` letter-spacing="${round(m.S(p.letterSpacing))}"` : ""
       const transform = p.rot ? ` transform="rotate(${round((p.rot * 180) / Math.PI)} ${px} ${py})"` : ""
-      return `<text x="${px}" y="${py}" font-size="${round(m.S(p.size))}" text-anchor="${anchor}" font-family="${family}" fill="${color}"${tracking}${transform}${common}>${esc(p.s)}</text>`
+      return `<text x="${px}" y="${py}" font-size="${round(m.S(p.size))}" text-anchor="${esc(anchor)}" font-family="${family}" fill="${color}"${tracking}${transform}${common}>${esc(p.s)}</text>`
     }
   }
 }
@@ -138,10 +139,10 @@ export function renderSVG(plate: Plate, opts: SvgOptions = {}): string {
         byPen.set(p.pen, arr)
       }
     }
-    body = [...byPen.entries()].map(([pen, prims]) => `<g data-pen="${pen}">${prims.join("")}</g>`).join("")
+    body = [...byPen.entries()].map(([pen, prims]) => `<g data-pen="${esc(pen)}">${prims.join("")}</g>`).join("")
   } else {
     body = items
-      .map((item) => `<g data-src="${item.source.kind}:${esc(item.source.id)}">${item.prims.map((p) => primToSvg(p, plate.palette, m, plate.post.lineWeight)).join("")}</g>`)
+      .map((item) => `<g data-src="${esc(item.source.kind)}:${esc(item.source.id)}">${item.prims.map((p) => primToSvg(p, plate.palette, m, plate.post.lineWeight)).join("")}</g>`)
       .join("")
   }
 
@@ -150,9 +151,9 @@ export function renderSVG(plate: Plate, opts: SvgOptions = {}): string {
   const head = opts.standalone || opts.plotter
     ? ` xmlns="http://www.w3.org/2000/svg" width="${round(W)}" height="${round(H)}"`
     : ""
-  const ground = opts.plotter ? "" : `<rect x="0" y="0" width="${round(W)}" height="${round(H)}" fill="${groundColor(plate.palette)}"/>`
+  const ground = opts.plotter ? "" : `<rect x="0" y="0" width="${round(W)}" height="${round(H)}" fill="${esc(groundColor(plate.palette))}"/>`
   return (
-    `<svg${head} viewBox="0 0 ${round(W)} ${round(H)}" preserveAspectRatio="xMidYMid meet" data-plate="${esc(plate.seed)}" data-salt="${plate.salt}">` +
+    `<svg${head} viewBox="0 0 ${round(W)} ${round(H)}" preserveAspectRatio="xMidYMid meet" data-plate="${esc(plate.seed)}" data-salt="${esc(plate.salt)}">` +
     ground +
     body +
     `</svg>`

@@ -1,21 +1,21 @@
-import { Env, ChatMessage, BanProfile, RouteCtx, AuthUser } from "./types"
-import { jsonResponse, supabaseRest, upstreamError, isUuid, invalidateAuthCache, readJson, siteDb, nowIso } from "./lib"
-import { broadcastToRoom } from "./chatLive"
+import { Env, ChatMessage, RouteCtx, AuthUser } from "./types"
+import { jsonResponse, supabaseRest, upstreamError, isUuid, invalidateAuthCache, profilesNamed, readJson, siteDb, nowIso } from "./lib"
+import { broadcastToRoom, closeSockets } from "./chatLive"
 import { getContentIndex, chatterImageForUsername, resolveMetaCaseInsensitive } from "./meta"
 
-/** Fails CLOSED: if the ban state can't be read, the caller's write is refused
- * (thrown → dispatcher 500 with requestId) rather than silently allowed. */
-export async function checkBanStatus(env: Env, userId: string): Promise<{ banned: boolean; reason?: string }> {
-  const res = await supabaseRest(env, `profiles?id=eq.${userId}&select=ban_type,ban_expires_at,ban_reason`)
-  if (!res.ok) throw new Error(`ban status lookup failed: ${res.status}`)
-  const rows = await res.json<BanProfile[]>()
-  const profile = rows[0]
-  if (!profile || !profile.ban_type || profile.ban_type === "none") return { banned: false }
-  if (profile.ban_type === "temporary" && profile.ban_expires_at) {
-    if (new Date(profile.ban_expires_at) <= new Date()) return { banned: false }
-  }
-  return { banned: true, reason: profile.ban_reason ?? undefined }
+/** A bot persona's messages belong to nobody: they're stored under this id, not
+ * the invoker's, so the person who typed /ask can't edit what the persona said
+ * and a change to their profile doesn't rename it. The invoker stays on record
+ * (and may delete the line). Not a uuid, so it can never be a real user. */
+export const botUserId = (invokerId: string) => `bot:${invokerId}`
+
+/** Can messages be sent here? (An unknown or archived room is a 404.) */
+export async function isLiveRoom(db: D1Database, roomId: string): Promise<boolean> {
+  return !!(await db.prepare("SELECT 1 FROM rooms WHERE id = ? AND archived = 0").bind(roomId).first())
 }
+
+/** The longest message, whoever or whatever writes it. */
+export const MAX_MESSAGE_CHARS = 2000
 
 /** Author identity for a message, from the denormalized columns (written at
  * POST time, backfilled by the 2026-07 migration). The profiles embed was
@@ -108,7 +108,8 @@ export async function handleChatMessages(ctx: RouteCtx): Promise<Response> {
     const msg = await db.prepare("SELECT room_id, user_id, deleted_at FROM messages WHERE id = ?").bind(id).first<Row>()
     if (!msg) return jsonResponse({ error: "Message not found" }, 404)
     if (msg.deleted_at) return jsonResponse({ error: "Already deleted" }, 409)
-    if (msg.user_id !== auth!.id && auth!.role !== "admin") return jsonResponse({ error: "Forbidden" }, 403)
+    const mine = msg.user_id === auth!.id || msg.user_id === botUserId(auth!.id)
+    if (!mine && auth!.role !== "admin") return jsonResponse({ error: "Forbidden" }, 403)
     await db.prepare("UPDATE messages SET deleted_at = ?, deleted_by = ? WHERE id = ?").bind(nowIso(), auth!.id, id).run()
     waitUntil(broadcastToRoom(env, msg.room_id, { type: "delete", id }))
     return jsonResponse({ ok: true })
@@ -122,7 +123,7 @@ export async function handleChatMessages(ctx: RouteCtx): Promise<Response> {
     try { payload = await request.json() } catch { return jsonResponse({ error: "Invalid request body" }, 400) }
     const newBody = payload.body?.trim()
     if (!newBody) return jsonResponse({ error: "body required" }, 400)
-    if (newBody.length > 2000) return jsonResponse({ error: "Message too long" }, 400)
+    if (newBody.length > MAX_MESSAGE_CHARS) return jsonResponse({ error: "Message too long" }, 400)
 
     const msg = await db.prepare("SELECT room_id, user_id, deleted_at FROM messages WHERE id = ?").bind(id).first<Row>()
     if (!msg) return jsonResponse({ error: "Message not found" }, 404)
@@ -140,11 +141,9 @@ export async function handleChatMessages(ctx: RouteCtx): Promise<Response> {
     let body: { room_id?: string; body?: string; reply_to?: string | null }
     try { body = await request.json() } catch { return jsonResponse({ error: "Invalid request body" }, 400) }
     if (!body.room_id?.trim() || !body.body?.trim()) return jsonResponse({ error: "room_id and body required" }, 400)
-    if (body.body.trim().length > 2000) return jsonResponse({ error: "Message too long" }, 400)
+    if (body.body.trim().length > MAX_MESSAGE_CHARS) return jsonResponse({ error: "Message too long" }, 400)
     const roomId = body.room_id.trim()
-    if (!(await db.prepare("SELECT 1 FROM rooms WHERE id = ? AND archived = 0").bind(roomId).first())) {
-      return jsonResponse({ error: "No such room" }, 404)
-    }
+    if (!(await isLiveRoom(db, roomId))) return jsonResponse({ error: "No such room" }, 404)
     const replyTo = typeof body.reply_to === "string" && body.reply_to ? body.reply_to : null
     if (replyTo && !(await db.prepare("SELECT 1 FROM messages WHERE id = ? AND room_id = ? AND deleted_at IS NULL").bind(replyTo, roomId).first())) {
       return jsonResponse({ error: "The message you replied to is gone" }, 400)
@@ -359,13 +358,62 @@ export async function handleClaimBySlug({ env, match }: RouteCtx): Promise<Respo
   })
 }
 
-export async function handleChatBan({ request, env, url, auth }: RouteCtx): Promise<Response> {
+/** Who a ban names: `user_id` (a uuid) or `username` (any case). */
+async function banTarget(env: Env, body: { user_id?: unknown; username?: unknown }): Promise<string | Response> {
+  const id = typeof body.user_id === "string" ? body.user_id.trim() : ""
+  if (id) return isUuid(id) ? id : jsonResponse({ error: "user_id must be a user UUID" }, 400)
+  const name = typeof body.username === "string" ? body.username.trim().replace(/^@/, "") : ""
+  if (!name) return jsonResponse({ error: "user_id or username required" }, 400)
+  const found = await profilesNamed(env, name)
+  if (!found) return jsonResponse({ error: "Couldn't look that user up. Try again." }, 502)
+  // Names that differ only by case can exist (from before they were refused): take the exact one.
+  const match = found.length > 1 ? found.filter((p) => p.username === name) : found
+  if (!match.length) {
+    return found.length
+      ? jsonResponse({ error: `Several users are called "${name}": ${found.map((p) => p.username).join(", ")}. Match the case.` }, 409)
+      : jsonResponse({ error: `No user called "${name}" (a permanent ban removes the username: use the user_id)` }, 404)
+  }
+  return match[0].id
+}
+
+/** Delete everything a permanently banned user (or a bot they called) said, and
+ * tell every room it was said in: the records go, so the open tabs must too. */
+async function purgeMessages(env: Env, userId: string, waitUntil: RouteCtx["waitUntil"]): Promise<void> {
+  const db = siteDb(env)
+  const authors = [userId, botUserId(userId)]
+  const [said, reacted] = await Promise.all([
+    db.prepare("SELECT id, room_id FROM messages WHERE user_id IN (?, ?) AND deleted_at IS NULL").bind(...authors)
+      .all<{ id: string; room_id: string }>(),
+    db.prepare("SELECT r.message_id, r.emote, m.room_id FROM reactions r JOIN messages m ON m.id = r.message_id WHERE r.user_id = ?").bind(userId)
+      .all<{ message_id: string; emote: string; room_id: string }>(),
+  ])
+  await db.batch([
+    db.prepare("DELETE FROM reactions WHERE user_id = ?").bind(userId),
+    db.prepare("DELETE FROM reactions WHERE message_id IN (SELECT id FROM messages WHERE user_id IN (?, ?))").bind(...authors),
+    db.prepare("DELETE FROM messages WHERE user_id IN (?, ?)").bind(...authors),
+  ])
+  const rooms = new Set([...said.results, ...reacted.results].map((r) => r.room_id))
+  for (const room of rooms) {
+    waitUntil(broadcastToRoom(env, room, {
+      type: "purge",
+      ids: said.results.filter((m) => m.room_id === room).map((m) => m.id),
+      reactions: reacted.results.filter((r) => r.room_id === room).map(({ message_id, emote }) => ({ message_id, emote })),
+    }))
+  }
+}
+
+/**
+ * POST /api/chat/ban   { user_id | username, type, duration_hours?, reason? }
+ * POST /api/chat/unban { user_id | username }
+ * Both answer with the user_id: after a permanent ban it's the only handle left.
+ */
+export async function handleChatBan({ request, env, url, auth, waitUntil }: RouteCtx): Promise<Response> {
   const isBan = url.pathname === "/api/chat/ban"
 
-  const body = await readJson<{ user_id: string; type: string; duration_hours: number; reason: string }>(request)
+  const body = await readJson<{ user_id: string; username: string; type: string; duration_hours: number; reason: string }>(request)
   if (body instanceof Response) return body
-  const targetId = body.user_id?.trim()
-  if (!isUuid(targetId)) return jsonResponse({ error: "user_id must be a user UUID" }, 400)
+  const targetId = await banTarget(env, body)
+  if (targetId instanceof Response) return targetId
 
   if (isBan) {
     if (body.type !== "temporary" && body.type !== "permanent") {
@@ -393,21 +441,18 @@ export async function handleChatBan({ request, env, url, auth }: RouteCtx): Prom
     })
     if (!res.ok) return upstreamError("ban", res, "Failed to ban user")
     invalidateAuthCache(targetId)
+    // Sockets are authorised only at connect; an open one would keep listening.
+    waitUntil(closeSockets(env, `user:${targetId}`))
 
     // Permanent ban: hard-delete messages + anonymise profile. Each step is
     // checked — a half-applied purge must be visible, not reported as ok.
     if (body.type === "permanent") {
-      const db = siteDb(env)
-      await db.batch([
-        db.prepare("DELETE FROM reactions WHERE user_id = ?").bind(targetId),
-        db.prepare("DELETE FROM reactions WHERE message_id IN (SELECT id FROM messages WHERE user_id = ?)").bind(targetId),
-        db.prepare("DELETE FROM messages WHERE user_id = ?").bind(targetId),
-      ])
+      await purgeMessages(env, targetId, waitUntil)
       const r = await supabaseRest(env, `profiles?id=eq.${targetId}`, "PATCH", { username: null, avatar_url: null, bio: null, name_color: null })
       if (!r.ok) return upstreamError("permanent ban: anonymise profile", r, "User banned and purged, but anonymising the profile failed — retry")
     }
 
-    return jsonResponse({ ok: true })
+    return jsonResponse({ ok: true, user_id: targetId, ban_expires_at })
   }
 
   // unban
@@ -418,7 +463,7 @@ export async function handleChatBan({ request, env, url, auth }: RouteCtx): Prom
   })
   if (!res.ok) return upstreamError("unban", res, "Failed to unban user")
   invalidateAuthCache(targetId)
-  return jsonResponse({ ok: true })
+  return jsonResponse({ ok: true, user_id: targetId })
 }
 
 export async function handleChessGif({ request }: RouteCtx): Promise<Response> {

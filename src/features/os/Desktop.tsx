@@ -2,6 +2,7 @@ import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type React
 import { useStore, BG_MODES } from "@/store"
 import type { NoteMetadata } from "@/types/content"
 import { ErrorBoundary } from "@/components/ui/ErrorBoundary"
+import { ProgramHostProvider } from "@/rooms/programHost"
 import { useOS, useOSFiles, useOSSettings, focusedWindowId } from "./osStore"
 import { useOpenNote } from "./appNavigation"
 import { APPS } from "./appRegistry"
@@ -252,12 +253,15 @@ export function Desktop() {
         // Embedded programs get first refusal: zen modes and control sheets use
         // Escape internally and call preventDefault before this window handler.
         if (e.defaultPrevented) return
+        // In a text field it's a reflex (cancel an edit, a suggestion, an IME),
+        // not a request to throw the window away.
+        if (isTyping(e.target)) return
         const overlays = useStore.getState()
         if (overlays.dock || overlays.isThemePanelOpen) return
         e.preventDefault()
         const state = useOS.getState()
         const top = focusedWindowId(state.windows)
-        if (top) state.closeWindow(top)
+        if (top) state.requestClose(top)
         else state.setStartOpen(false)
       }
     }
@@ -423,9 +427,11 @@ export function Desktop() {
                 windowId={win.id}
                 resetKeys={[win.appId, JSON.stringify(win.args)]}
               >
-                <Suspense fallback={<ProgramLoading title={win.title} />}>
-                  <Component args={win.args} windowId={win.id} />
-                </Suspense>
+                <WindowHost windowId={win.id}>
+                  <Suspense fallback={<ProgramLoading title={win.title} />}>
+                    <Component args={win.args} windowId={win.id} />
+                  </Suspense>
+                </WindowHost>
               </ProgramBoundary>
             </WindowFrame>
           )
@@ -435,6 +441,16 @@ export function Desktop() {
       <Taskbar onOpenShortcut={openShortcut} />
     </>
   )
+}
+
+/** What every program can ask of its window (ProgramApp adds `open` for games). */
+export function WindowHost({ windowId, children }: { windowId: string; children: ReactNode }) {
+  const host = useMemo(() => ({
+    embedded: true,
+    close: () => useOS.getState().closeWindow(windowId),
+    setUnsaved: (warning: string | null) => useOS.getState().setUnsaved(windowId, warning),
+  }), [windowId])
+  return <ProgramHostProvider value={host}>{children}</ProgramHostProvider>
 }
 
 function ProgramLoading({ title }: { title: string }) {

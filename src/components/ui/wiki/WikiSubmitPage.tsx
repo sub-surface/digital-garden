@@ -1,6 +1,8 @@
 import { useState, useEffect, useRef } from "react"
 import { apiPost, apiErrorMessage } from "@/lib/api"
 import { useTurnstile } from "@/hooks/useTurnstile"
+import { MAX_PROFILE_IMAGE_BYTES, MAX_PROFILE_IMAGE_LABEL } from "@/config/limits"
+import { readDraft, useWikiDraft } from "./useWikiDraft"
 
 
 // ── Survey question definitions ──
@@ -99,7 +101,6 @@ const INITIAL_FORM: FormData = {
 // ── Image upload field ──
 
 const ACCEPTED_IMAGE_TYPES = ["image/jpeg", "image/png", "image/gif", "image/webp"]
-const MAX_IMAGE_BYTES = 4 * 1024 * 1024 // 4 MB
 
 function ImageUploadField({
   imageUrl,
@@ -126,8 +127,8 @@ function ImageUploadField({
       setUploadError("Unsupported format. Use JPEG, PNG, GIF, or WebP.")
       return
     }
-    if (file.size > MAX_IMAGE_BYTES) {
-      setUploadError("Image must be under 4 MB.")
+    if (file.size > MAX_PROFILE_IMAGE_BYTES) {
+      setUploadError(`Image must be ${MAX_PROFILE_IMAGE_LABEL} or less.`)
       return
     }
     const reader = new FileReader()
@@ -190,7 +191,7 @@ function ImageUploadField({
       )}
 
       {uploadError && <span className="wiki-form-upload-error">{uploadError}</span>}
-      <span className="wiki-form-hint" style={{ margin: 0 }}>JPEG, PNG, GIF or WebP · max 4 MB. The image will be committed to the repo alongside your profile.</span>
+      <span className="wiki-form-hint" style={{ margin: 0 }}>JPEG, PNG, GIF or WebP · max {MAX_PROFILE_IMAGE_LABEL}. The image will be committed to the repo alongside your profile.</span>
     </div>
   )
 }
@@ -273,9 +274,9 @@ function MarkdownEditor({
             type="button"
             className="wiki-form-md-tool"
             title={action.title}
-            onMouseDown={(e) => {
-              // Prevent textarea from losing focus
-              e.preventDefault()
+            // A press must not take the focus from the text; the button acts on click.
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => {
               if (textareaRef.current) {
                 applyToolbarAction(textareaRef.current, action, () => value, onChange)
               }
@@ -425,39 +426,56 @@ const DRAFT_KEY = "wiki-submit-draft"
 const STEPS = ["Basic Info", "Survey", "Page Content", "Review & Submit"]
 const TOTAL_STEPS = STEPS.length
 
-function saveDraft(data: FormData) {
-  // Don't persist large base64 image in localStorage
-  const { imageBase64, ...rest } = data
-  localStorage.setItem(DRAFT_KEY, JSON.stringify(rest))
+/**
+ * The form as a draft keeps it. An uploaded picture is too big to store, so it's
+ * left out whole, and `reattach` remembers its name: half of it (the preview in
+ * the URL field) used to be kept, and the profile was sent with no picture.
+ */
+type Draft = Partial<FormData> & { reattach?: string }
+function toDraft({ imageBase64, ...rest }: FormData): Draft {
+  return imageBase64 ? { ...rest, imageUrl: "", imageFilename: "", reattach: rest.imageFilename || "your picture" } : rest
 }
 
+/** A stored or uploaded draft, whatever it turns out to hold, back into a form. */
+function fromDraft(raw: Draft | null): { form: FormData; reattach: string } {
+  const form: FormData = { ...INITIAL_FORM }
+  for (const [k, v] of Object.entries(raw ?? {})) if (typeof v === "string" && k !== "reattach") form[k] = v
+  // Drafts from before pictures were left out properly.
+  const lost = !form.imageBase64 && form.imageUrl.startsWith("data:")
+  const reattach = typeof raw?.reattach === "string" ? raw.reattach : lost ? form.imageFilename || "your picture" : ""
+  if (lost) form.imageUrl = form.imageFilename = ""
+  return { form, reattach }
+}
+
+const isBlank = (data: FormData) => Object.entries(data).every(([k, v]) => v === (INITIAL_FORM[k] ?? ""))
+
 function downloadDraft(data: FormData) {
-  const { imageBase64, ...rest } = data
-  const blob = new Blob([JSON.stringify(rest, null, 2)], { type: "application/json" })
+  const blob = new Blob([JSON.stringify(toDraft(data), null, 2)], { type: "application/json" })
   const url = URL.createObjectURL(blob)
   const a = document.createElement("a")
   a.href = url
-  a.download = `wiki-draft-${rest.username || "profile"}.json`
+  a.download = `wiki-draft-${data.username || "profile"}.json`
   a.click()
   URL.revokeObjectURL(url)
 }
 
 export function WikiSubmitForm() {
   const [step, setStep] = useState(1)
-  const [formData, setFormData] = useState<FormData>(() => {
-    try {
-      const stored = localStorage.getItem(DRAFT_KEY)
-      if (stored) return { ...INITIAL_FORM, ...JSON.parse(stored) }
-    } catch (e) {
-      console.warn("WikiSubmitForm: discarding corrupt saved draft:", e)
-    }
-    return INITIAL_FORM
-  })
+  const [kept] = useState(() => fromDraft(readDraft<Draft>(DRAFT_KEY)))
+  const [formData, setFormData] = useState<FormData>(kept.form)
+  /** The picture a restored draft had, until it's attached again or done without. */
+  const [reattach, setReattach] = useState(kept.reattach)
   const [submitting, setSubmitting] = useState(false)
   const [result, setResult] = useState<{ prUrl: string } | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [draftSaved, setDraftSaved] = useState(false)
   const uploadDraftRef = useRef<HTMLInputElement>(null)
+
+  const { failed: draftFailed, saveNow } = useWikiDraft<Draft>(
+    DRAFT_KEY,
+    result || isBlank(formData) ? null : { ...toDraft(formData), ...(reattach && !formData.imageBase64 ? { reattach } : {}) },
+    formData.imageBase64 ? "Your text is kept in this browser, but not the picture. Leave anyway?" : null,
+  )
 
   const setField = (key: string, value: string) => {
     setFormData((prev) => ({ ...prev, [key]: value }))
@@ -577,15 +595,21 @@ export function WikiSubmitForm() {
                 const reader = new FileReader()
                 reader.onload = (ev) => {
                   try {
-                    const parsed = JSON.parse(ev.target?.result as string)
-                    setFormData((prev) => ({ ...prev, ...parsed }))
-                    setStep(4)
+                    const parsed: unknown = JSON.parse(ev.target?.result as string)
+                    if (!parsed || typeof parsed !== "object") throw new Error("not a draft")
+                    const { form, reattach } = fromDraft(parsed as Draft)
+                    setFormData(form)
+                    setReattach(reattach)
+                    setError(null)
+                    // Straight to the end, unless there's a picture to put back first.
+                    setStep(reattach ? 1 : 4)
                   } catch { setError("Invalid draft file.") }
                 }
                 reader.readAsText(file)
                 e.target.value = ""
               }}
             />
+            {error && <span className="wiki-form-upload-error">{error}</span>}
           </div>
           <div className="wiki-form-field">
             <label className="wiki-form-label" htmlFor="name">Name <span className="wiki-form-required">*</span></label>
@@ -629,12 +653,19 @@ export function WikiSubmitForm() {
             />
           </div>
 
+          {reattach && (
+            <p className="wiki-form-error" role="status">
+              {">"} Drafts don't keep uploaded pictures. Attach {reattach} again below, or{" "}
+              <button type="button" className="wiki-form-image-clear" onClick={() => setReattach("")}>go without</button>
+            </p>
+          )}
           <ImageUploadField
             imageUrl={formData.imageUrl}
             imageBase64={formData.imageBase64}
             imageFilename={formData.imageFilename}
-            onUrlChange={(url) => setField("imageUrl", url)}
+            onUrlChange={(url) => { setField("imageUrl", url); setReattach("") }}
             onUpload={(base64, filename, previewUrl) => {
+              setReattach("")
               setFormData((prev) => ({
                 ...prev,
                 imageBase64: base64,
@@ -817,6 +848,17 @@ export function WikiSubmitForm() {
             </div>
           )}
 
+          {reattach && (
+            <div className="wiki-form-error">
+              {">"} This draft had a picture ({reattach}) that isn't attached. Add it again in Basic Info, or it goes without one.
+            </div>
+          )}
+          {draftFailed && (
+            <div className="wiki-form-error">
+              {">"} This browser couldn't save the draft. Use Download Draft to keep a copy.
+            </div>
+          )}
+
           <div className="wiki-form-actions" style={{ flexWrap: "wrap", gap: "0.5rem" }}>
             <button className="wiki-form-btn wiki-form-btn-secondary" type="button" onClick={() => setStep(3)}>
               ← Back
@@ -824,7 +866,7 @@ export function WikiSubmitForm() {
             <button
               className="wiki-form-btn wiki-form-btn-secondary"
               type="button"
-              onClick={() => { saveDraft(formData); setDraftSaved(true); setTimeout(() => setDraftSaved(false), 2000) }}
+              onClick={() => { if (!saveNow()) return; setDraftSaved(true); setTimeout(() => setDraftSaved(false), 2000) }}
             >
               {draftSaved ? "Saved ✓" : "Save Draft"}
             </button>
@@ -846,7 +888,7 @@ export function WikiSubmitForm() {
           </div>
 
           <p className="wiki-form-hint">
-            Submissions are reviewed before publishing. A pull request will be opened in the repo.
+            Your answers are kept in this browser as you type. Submissions are reviewed before publishing. A pull request will be opened in the repo.
           </p>
         </div>
       )}

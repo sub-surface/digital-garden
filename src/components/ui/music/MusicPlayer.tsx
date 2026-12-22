@@ -616,6 +616,8 @@ export function MusicPlayer({ standalone = false }: { standalone?: boolean }) {
             value={currentTime}
             onChange={(e) => seek(parseFloat(e.target.value))}
             className={styles.progressBar}
+            aria-label="Seek"
+            aria-valuetext={`${formatTime(currentTime)} of ${formatTime(duration)}`}
             style={{ "--pct": `${duration ? (currentTime / duration) * 100 : 0}%` } as React.CSSProperties}
           />
           <div className={styles.timeInfo}>
@@ -660,6 +662,8 @@ export function MusicPlayer({ standalone = false }: { standalone?: boolean }) {
             value={volume}
             onChange={(e) => setVolume(parseFloat(e.target.value))}
             className={styles.volumeSlider}
+            aria-label="Volume"
+            aria-valuetext={`${Math.round(volume * 100)}%`}
           />
         </div>
 
@@ -669,14 +673,16 @@ export function MusicPlayer({ standalone = false }: { standalone?: boolean }) {
       {isPlaylistOpen && (
         <div className={styles.playlist}>
           {tracks.map((track, i) => (
-            <div
+            <button
               key={track.slug}
+              type="button"
               className={`${styles.trackItem} ${i === currentTrackIndex ? styles.active : ""}`}
+              aria-current={i === currentTrackIndex || undefined}
               onClick={() => playTrack(i)}
             >
               <span className={styles.idx}>{(i + 1).toString().padStart(2, '0')}</span>
               <span className={styles.tTitle}>{track.title}</span>
-            </div>
+            </button>
           ))}
         </div>
       )}

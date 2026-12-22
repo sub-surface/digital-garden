@@ -131,7 +131,7 @@ $faint: color-mix(in srgb, var(--color-text) 6%, transparent);
   }
   &[data-state="saved"] .dot { background: #6fae7a; }
   &[data-state="saving"] .dot, &[data-state="dirty"] .dot { background: var(--color-accent); }
-  &[data-state="offline"] .dot { background: #d6a54a; }
+  &[data-state="offline"] .dot, &[data-state="conflict"] .dot { background: #d6a54a; }
   &[data-state="error"] .dot { background: #d65a4a; }
   &[data-state="error"] { color: #d65a4a; }
 }

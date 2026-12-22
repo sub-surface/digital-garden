@@ -27,7 +27,7 @@ export async function emitPrerender(
   model: PrerenderModel,
   contentDir: string,
   publicDir: string,
-): Promise<{ count: number; totalBytes: number; durationMs: number }> {
+): Promise<{ count: number; totalBytes: number; durationMs: number; failed: { slug: string; error: string }[] }> {
   const prerenderDir = path.join(publicDir, "prerender")
   if (fs.existsSync(prerenderDir)) {
     fs.rmSync(prerenderDir, { recursive: true, force: true })
@@ -43,6 +43,7 @@ export async function emitPrerender(
   let count = 0
   let totalBytes = 0
   const manifest: string[] = []
+  const failed: { slug: string; error: string }[] = []
 
   for (const file of model.files) {
     const rel = path.relative(contentDir, file)
@@ -107,6 +108,7 @@ export async function emitPrerender(
       totalBytes += Buffer.byteLength(fragment, "utf-8")
     } catch (err) {
       console.warn(`[prerender] skipped ${slug}:`, err)
+      failed.push({ slug, error: err instanceof Error ? err.message : String(err) })
     }
   }
 
@@ -118,5 +120,5 @@ export async function emitPrerender(
   )
 
   const durationMs = Date.now() - start
-  return { count, totalBytes, durationMs }
+  return { count, totalBytes, durationMs, failed }
 }

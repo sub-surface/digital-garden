@@ -634,7 +634,8 @@ async function runDesk(ctx: TerminalContext, args: string[]): Promise<void> {
     ctx.print("planting...", "muted")
     try {
       const res = await apiPost<{ commit: string; path: string }>("/api/desk/capture", { title, text }, { token })
-      ctx.print(`planted ${res.path} (${res.commit.slice(0, 7)}), private until you tend it. it's in the vault at your next pull.`, "success")
+      ctx.print(`planted ${res.path} (${res.commit.slice(0, 7)}). it's in the vault at your next pull.`, "success")
+      ctx.print("private keeps it off this site, not off GitHub: the repo is public, so anyone can read it there.", "muted")
     } catch (e) {
       ctx.print(`desk: ${apiErrorMessage(e, "could not plant the seedling")}`, "error")
     }

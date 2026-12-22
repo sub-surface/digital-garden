@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { GameCabinet } from "./GameCabinet"
 import { sfx } from "@/lib/sfx"
+import { hexStep, isArrow } from "@/lib/hexnav"
 import { readStoredInt, writeStored } from "./gameUtils"
 import styles from "./HexMinesPage.module.scss"
 
@@ -10,6 +11,7 @@ import styles from "./HexMinesPage.module.scss"
  * number whose flags are all placed opens the rest of its ring (chording).
  * The first click always opens a patch: neither it nor its ring holds a mine.
  * Three board sizes, each with its own best time. Themed monochrome.
+ * By keyboard: arrows move between cells, Enter or Space reveals, F flags.
  */
 
 const SIZES = [
@@ -99,6 +101,13 @@ function openCells(cells: Map<string, Cell>, starts: string[]): { next: Map<stri
 
 const bestKey = (n: SizeName) => `hexmines:best:${n}`
 
+function cellLabel(c: Cell): string {
+  const at = `row ${c.r}, column ${c.q}`
+  if (!c.revealed) return `${c.flagged ? "flagged" : "hidden"}, ${at}`
+  if (c.mine) return `mine, ${at}`
+  return `${c.count === 0 ? "clear" : c.count}, ${at}`
+}
+
 export function HexMinesPage() {
   const [size, setSize] = useState<SizeName>("medium")
   const spec = SIZES.find((z) => z.name === size)!
@@ -134,6 +143,9 @@ export function HexMinesPage() {
 
   /** Reveal a cell, or chord a revealed number. All state is computed here, outside any updater. */
   const reveal = useCallback((startKey: string) => {
+    // Before the mines are laid: laying them and then stopping would leave a
+    // board that says it's in play and has none.
+    if (cells.get(startKey)!.flagged && !cells.get(startKey)!.revealed) return
     let board = cells
     if (!seeded) {
       board = new Map([...cells].map(([k, c]) => [k, { ...c }]))
@@ -152,7 +164,7 @@ export function HexMinesPage() {
       if (flags !== c.count) return
       starts = ring.filter((k) => !board.get(k)!.revealed && !board.get(k)!.flagged)
       if (!starts.length) return
-    } else if (c.flagged) return
+    }
 
     const { next, boom } = openCells(board, starts)
     if (boom) {
@@ -189,6 +201,26 @@ export function HexMinesPage() {
   // close over status for interactivity guard
   const playable = status === "ready" || status === "playing"
 
+  // The one cell Tab stops at; arrows move it (and the focus) from there.
+  const [cursor, setCursor] = useState(() => key(0, 0))
+  const at = cells.has(cursor) ? cursor : key(0, 0)
+  const onKeyDown = (e: React.KeyboardEvent<SVGSVGElement>) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return
+    if (isArrow(e.key)) {
+      const { q, r } = cells.get(at)!
+      const to = hexStep(q, r, e.key, (a, b) => cells.has(key(a, b)))
+      if (to) {
+        setCursor(key(...to))
+        e.currentTarget.querySelector<SVGGElement>(`[data-cell="${key(...to)}"]`)?.focus()
+      }
+    } else if (e.key === "Enter" || e.key === " ") {
+      if (playable) { if (flagMode) flag(at); else reveal(at) }
+    } else if (e.key === "f" || e.key === "F") {
+      if (playable) flag(at)
+    } else return
+    e.preventDefault() // no scrolling, and F isn't the site's reader mode here
+  }
+
   // viewBox bounds
   const pts = [...cells.values()].map((c) => toPixel(c.q, c.r))
   const minX = Math.min(...pts.map((p) => p.x)) - SIZE
@@ -217,7 +249,7 @@ export function HexMinesPage() {
       status={status === "ready" ? "playing" : status}
       onStart={() => reset()}
       endMessage={status === "won" ? `swept in ${elapsed}s${elapsed === best ? " — a best" : ""}` : status === "lost" ? "boom" : undefined}
-      hint="click reveal · right-click flag · click a number to chord"
+      hint="click reveal · right-click flag · click a number to chord · keys: arrows, Enter, F"
       controls={
         <>
           <span className={styles.mineCount}>mines <strong>{mineCount}</strong></span>
@@ -242,6 +274,9 @@ export function HexMinesPage() {
         className={styles.board}
         viewBox={`${minX} ${minY} ${vbW} ${vbH}`}
         onContextMenu={(e) => e.preventDefault()}
+        role="group"
+        aria-label="Hex Mines board. Arrow keys move, Enter reveals, F flags."
+        onKeyDown={onKeyDown}
       >
         {[...cells.values()].map((c) => {
           const { x, y } = toPixel(c.q, c.r)
@@ -250,6 +285,11 @@ export function HexMinesPage() {
             <g
               key={k}
               className={styles.cellGroup}
+              data-cell={k}
+              role="button"
+              tabIndex={k === at ? 0 : -1}
+              aria-label={cellLabel(c)}
+              onFocus={() => setCursor(k)}
               onClick={() => { if (playable) { if (flagMode) flag(k); else reveal(k) } }}
               onContextMenu={(e) => { e.preventDefault(); if (playable) flag(k) }}
             >

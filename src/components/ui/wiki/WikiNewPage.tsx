@@ -1,109 +1,54 @@
-import { useState, useEffect } from "react"
+import { useState } from "react"
 import { useAuth } from "@/hooks/useAuth"
 import { WikiMarkdownEditor } from "../WikiMarkdownEditor"
 import { WikiAuthModal } from "./WikiAuthModal"
 import { apiPost, apiErrorMessage } from "@/lib/api"
 import { useTurnstile } from "@/hooks/useTurnstile"
+import { TYPE_CONFIG, articleTemplate, retarget, type ArticleType } from "./articleTemplates"
+import { readDraft, useWikiDraft } from "./useWikiDraft"
 
 
-type ArticleType = "philosopher" | "concept" | "movement" | "misc" | "custom"
-
-const TYPE_CONFIG: Record<ArticleType, {
-  label: string
-  description: string
-  folder: string
-  frontmatter: (title: string) => string
-  bodyTemplate: string
-}> = {
-  philosopher: {
-    label: "Philosopher",
-    description: "A philosopher profile with biography and positions",
-    folder: "content/Wiki/Philosophers",
-    frontmatter: (title) => [
-      "---",
-      `title: "${title}"`,
-      `description: ""`,
-      "tags: [wiki, philosopher]",
-      "type: philosopher",
-      'born: ""',
-      'died: ""',
-      'school: ""',
-      'main_interests: ""',
-      'notable_ideas: ""',
-      "---",
-    ].join("\n"),
-    bodyTemplate: `\n# Philosopher: $TITLE\n\n> "Notable quote here."\n\n## Quick Info\n* **Dates:** \n* **Nationality:** \n* **Philosophical Tradition:** \n* **Areas of Specialization (AOS):** \n* **Notable For:** \n\n---\n\n## Biography Summary\n\n\n## Key Philosophical Contributions\n\n### Main Contribution\n\n\n## PhilPapers Survey Profile\n*Based on their writings, where would this philosopher stand on the major questions?*\n\n* **Mind:** \n* **Free Will:** \n* **Knowledge:** \n* **Meta-ethics:** \n* **God:** \n\n---\n\n## Major Works\n1. *Work Title* (Year) - Description.\n\n## Influence & Legacy\n* **Influenced by:** \n* **Followers/School:** \n* **Notable Critics:** \n* **Impact on Philosophy:** \n`,
-  },
-  concept: {
-    label: "Concept",
-    description: "A philosophical concept, distinction, or idea",
-    folder: "content/Wiki/Concepts",
-    frontmatter: (title) => [
-      "---",
-      `title: "${title}"`,
-      `description: ""`,
-      "tags: [wiki, concept]",
-      "type: concept",
-      "---",
-    ].join("\n"),
-    bodyTemplate: `\n# $TITLE\n\n## Overview\n\n\n## Key Distinctions\n\n\n## Historical Development\n\n\n## Major Positions\n\n\n## Further Reading\n\n`,
-  },
-  movement: {
-    label: "Movement",
-    description: "A philosophical tradition, school, or intellectual lineage",
-    folder: "content/Wiki/Movements",
-    frontmatter: (title) => [
-      "---",
-      `title: "${title}"`,
-      `description: ""`,
-      "tags: [wiki, movement]",
-      "type: movement",
-      "---",
-    ].join("\n"),
-    bodyTemplate: `\n# $TITLE\n\n## Overview\n\n\n## Key Figures\n\n\n## Core Tenets\n\n\n## Historical Context\n\n\n## Influence & Legacy\n\n\n## Further Reading\n\n`,
-  },
-  misc: {
-    label: "Misc / General",
-    description: "A wiki page in the root Wiki folder",
-    folder: "content/Wiki",
-    frontmatter: (title) => [
-      "---",
-      `title: "${title}"`,
-      `description: ""`,
-      "tags: [wiki]",
-      "---",
-    ].join("\n"),
-    bodyTemplate: `\n# $TITLE\n\n`,
-  },
-  custom: {
-    label: "Custom (Blank)",
-    description: "A blank starter page for advanced users",
-    folder: "content/Wiki",
-    frontmatter: (title) => [
-      "---",
-      `title: "${title}"`,
-      `description: ""`,
-      "tags: [wiki]",
-      "---",
-    ].join("\n"),
-    bodyTemplate: `\n# $TITLE\n\n`,
-  },
-}
+interface NewDraft { articleType: ArticleType; title: string; content: string; editSummary: string }
 
 export function WikiNewPage() {
   const { session, role, loading } = useAuth()
   const [showAuth, setShowAuth] = useState(false)
-  const [step, setStep] = useState(1)
-  const [articleType, setArticleType] = useState<ArticleType>("philosopher")
-  // `/new?title=…` (from a not-written-yet link's 404 page) pre-fills the title.
-  const [title, setTitle] = useState(() =>
+  // `/new?title=…` (from a not-written-yet link's 404 page) pre-fills the title,
+  // and keeps its own draft: following one doesn't disturb another.
+  const [asked] = useState(() =>
     typeof window === "undefined" ? "" : new URLSearchParams(window.location.search).get("title") ?? "",
   )
-  const [content, setContent] = useState("")
+  const draftKey = asked ? `wiki-new-draft:${asked.trim().toLowerCase()}` : "wiki-new-draft"
+  const [kept] = useState(() => {
+    const d = readDraft<NewDraft>(draftKey)
+    return d && d.articleType in TYPE_CONFIG && typeof d.title === "string" && typeof d.content === "string" ? d : null
+  })
+  const [step, setStep] = useState(kept ? 3 : 1)
+  const [articleType, setArticleType] = useState<ArticleType>(kept?.articleType ?? "philosopher")
+  const [title, setTitle] = useState(kept?.title ?? asked)
+  const [content, setContent] = useState(kept?.content ?? "")
+  const [restored, setRestored] = useState(Boolean(kept))
+  /** What the text in the editor was last set up as. */
+  const [filled, setFilled] = useState<{ type: ArticleType; title: string } | null>(kept ? { type: kept.articleType, title: kept.title } : null)
   const [submitting, setSubmitting] = useState(false)
   const [result, setResult] = useState<{ prUrl: string } | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [editSummary, setEditSummary] = useState("")
+  const [editSummary, setEditSummary] = useState(kept?.editSummary ?? "")
+
+  const written = Boolean(content.trim()) && !(filled && content === articleTemplate(filled.type, filled.title))
+  // The type and title the text was set up as, not ones picked but not yet applied to it.
+  const { failed: draftFailed } = useWikiDraft<NewDraft>(draftKey, result || !written || !filled
+    ? null
+    : { articleType: filled.type, title: filled.title, content, editSummary })
+
+  const discardDraft = () => {
+    setContent("")
+    setEditSummary("")
+    setTitle(asked)
+    setFilled(null)
+    setRestored(false)
+    setStep(1)
+  }
 
   // Generate filename slug from title
   const fileSlug = title
@@ -111,12 +56,12 @@ export function WikiNewPage() {
     .replace(/[^a-zA-Z0-9\s-]/g, "")
     .replace(/\s+/g, "-")
 
-  // When advancing to editor step, populate content from template
+  // On to the editor: a blank one gets the template, but an article that's been
+  // started only has its title (and type) brought up to date.
   const advanceToEditor = () => {
-    const config = TYPE_CONFIG[articleType]
-    const fm = config.frontmatter(title.trim())
-    const body = config.bodyTemplate.replace(/\$TITLE/g, title.trim())
-    setContent(fm + body)
+    const to = { type: articleType, title: title.trim() }
+    setContent(written && filled ? retarget(content, filled, to) : articleTemplate(to.type, to.title))
+    setFilled(to)
     setStep(3)
   }
 
@@ -279,6 +224,12 @@ export function WikiNewPage() {
       {/* Step 3: Editor */}
       {step === 3 && (
         <div>
+          {restored && (
+            <p className="wiki-form-hint" role="status">
+              Picked up where you left off with "{title}".{" "}
+              <button type="button" className="wiki-form-btn wiki-form-btn-secondary" onClick={discardDraft}>Start over</button>
+            </p>
+          )}
           <WikiMarkdownEditor
             value={content}
             onChange={setContent}
@@ -309,6 +260,7 @@ export function WikiNewPage() {
           </div>
 
           {error && <div className="wiki-form-error">&gt; {error}</div>}
+          {draftFailed && <div className="wiki-form-error">&gt; This browser couldn't keep a copy of your article. Copy it somewhere before you leave.</div>}
 
           <div className="wiki-form-actions">
             <button className="wiki-form-btn wiki-form-btn-secondary" onClick={() => setStep(2)}>

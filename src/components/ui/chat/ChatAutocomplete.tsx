@@ -96,8 +96,8 @@ export const CHAT_COMMANDS: { name: string; description: string; adminOnly?: boo
   { name: "pinned",    description: "Show pinned messages" },
   { name: "pin",       description: "/pin <n> — pin message #n", adminOnly: true },
   { name: "unpin",     description: "/unpin <n> — unpin message #n", adminOnly: true },
-  { name: "ban",       description: "/ban <username> [reason]", adminOnly: true },
-  { name: "unban",     description: "/unban <username>", adminOnly: true },
+  { name: "ban",       description: "/ban <username> [24h|7d|2w|permanent] [reason] — a day unless you say; deletes all they've said", adminOnly: true },
+  { name: "unban",     description: "/unban <username or user id>", adminOnly: true },
   { name: "kick",      description: "/kick <username> — delete their recent messages", adminOnly: true },
 ]
 

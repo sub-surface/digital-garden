@@ -804,6 +804,7 @@ $thumb: 8px;
 }
 
 .trackItem {
+  flex: none;
   background: transparent;
   border: none;
   color: var(--color-text-muted);

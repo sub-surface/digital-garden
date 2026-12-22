@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js"
+import { getCookie, isAuthKey, putCookie, readConsent } from "./consent"
 
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL || ""
 const SUPABASE_ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY || ""
@@ -8,47 +9,22 @@ const COOKIE_DOMAIN = import.meta.env.VITE_COOKIE_DOMAIN as string | undefined
 // Supabase's default localStorage is origin-scoped — sessions don't cross
 // subdomains. This adapter writes to document.cookie with domain=.subsurfaces.net
 // so the same session is visible on wiki.*, chat.*, and subsurfaces.net.
-// Falls back to localStorage when VITE_COOKIE_DOMAIN is unset (local dev).
+// Falls back to localStorage when VITE_COOKIE_DOMAIN is unset (local dev), and
+// when the reader has rejected cookies. That's asked at every write, not once:
+// another tab, or another subdomain, may have rejected them since.
 function makeCookieStorage(domain?: string) {
   if (!domain || typeof document === "undefined") return undefined
-  // Respect cookie consent — rejected = localStorage-only (single domain sessions)
-  if (typeof localStorage !== "undefined" && localStorage.getItem("cookie-consent") === "rejected") return undefined
-
-  const MAX_AGE = 60 * 60 * 24 * 365 // 1 year
-
-  function getCookie(name: string): string | null {
-    const match = document.cookie
-      .split("; ")
-      .find((row) => row.startsWith(name + "="))
-    return match ? decodeURIComponent(match.slice(name.length + 1)) : null
-  }
-
-  function setCookie(name: string, value: string) {
-    document.cookie = [
-      `${name}=${encodeURIComponent(value)}`,
-      `domain=${domain}`,
-      `path=/`,
-      `max-age=${MAX_AGE}`,
-      `SameSite=Lax`,
-      `Secure`,
-    ].join("; ")
-  }
-
-  function deleteCookie(name: string) {
-    document.cookie = [
-      `${name}=`,
-      `domain=${domain}`,
-      `path=/`,
-      `max-age=0`,
-      `SameSite=Lax`,
-      `Secure`,
-    ].join("; ")
-  }
-
+  const rejected = () => readConsent() === "rejected"
   return {
-    getItem: (key: string) => getCookie(key),
-    setItem: (key: string, value: string) => { setCookie(key, value) },
-    removeItem: (key: string) => { deleteCookie(key) },
+    getItem: (key: string) => (rejected() ? localStorage.getItem(key) : getCookie(key)),
+    setItem: (key: string, value: string) => {
+      if (rejected()) localStorage.setItem(key, value)
+      else putCookie(key, value, domain)
+    },
+    removeItem: (key: string) => {
+      putCookie(key, null, domain)
+      if (rejected()) localStorage.removeItem(key)
+    },
   }
 }
 
@@ -103,10 +79,9 @@ export function whenSupabase(cb: (client: SupabaseClient) => void): () => void {
 /** Any sign of a session worth waking auth for: a stored token, or an auth redirect. */
 export function authHint(): boolean {
   if (typeof window === "undefined") return false
-  const looksLikeToken = (key: string) => key.startsWith("sb-") && key.includes("auth-token")
-  if (document.cookie.split("; ").some((row) => looksLikeToken(row.split("=")[0]))) return true
+  if (document.cookie.split("; ").some((row) => isAuthKey(row.split("=")[0]))) return true
   try {
-    for (let i = 0; i < localStorage.length; i++) if (looksLikeToken(localStorage.key(i) ?? "")) return true
+    for (let i = 0; i < localStorage.length; i++) if (isAuthKey(localStorage.key(i) ?? "")) return true
   } catch {
     // storage blocked: no stored session we can see
   }
