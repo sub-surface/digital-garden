@@ -717,7 +717,7 @@ ${foot}
 
 // ── the card: the drawing plus its type, as a satori element tree ──
 type Node = any
-const el = (type: string, style: Record<string, unknown>, children?: Node): Node => ({ type, props: { style, ...(children !== undefined ? { children } : {}) } })
+const el = (type: string, style: Record<string, unknown>, children?: Node): Node => ({ type, props: { style: { boxSizing: "border-box", ...style }, ...(children !== undefined ? { children } : {}) } })
 
 /** The family the cards are set in (the caller supplies the font files). */
 export const DAILY_CARD_FONT = "EBGaramond"
@@ -758,7 +758,8 @@ export function dailyCardTree(layout: DailyCardLayout, groundSrc: string): Node 
   const { day, title, size, desc, art } = layout
   return el("div", { display: "flex", position: "relative", width: W, height: H, backgroundColor: BG, fontFamily: DAILY_CARD_FONT }, [
     { type: "img", props: { src: groundSrc, width: W, height: H, style: { position: "absolute", left: 0, top: 0 } } },
-    el("div", { display: "flex", flexDirection: "column", justifyContent: "space-between", width: W, height: H, padding: "52px 72px 64px 72px" }, [
+    // Positioned, or the drawing (absolute) paints over the type, as in CSS.
+    el("div", { display: "flex", position: "relative", flexDirection: "column", justifyContent: "space-between", width: W, height: H, padding: "52px 72px 64px 72px" }, [
       el("div", { display: "flex", alignItems: "center", gap: 14 }, [
         el("div", { width: 9, height: 9, backgroundColor: art.line }),
         el("div", { fontSize: 18, letterSpacing: 5, textTransform: "uppercase", color: art.line }, "Sub-Surface Territories  ·  Logbook"),

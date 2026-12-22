@@ -52,7 +52,7 @@ export async function loadOgFonts(): Promise<OgFontData> {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Node = any
 function el(type: string, style: Record<string, unknown>, children?: Node[] | string): Node {
-  return { type, props: { style, ...(children !== undefined ? { children } : {}) } }
+  return { type, props: { style: { boxSizing: "border-box", ...style }, ...(children !== undefined ? { children } : {}) } }
 }
 
 /** Deterministic xorshift32 RNG seeded from the slug (matches the boot RNG idea). */

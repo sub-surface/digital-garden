@@ -47,8 +47,9 @@ export interface OgCardInput {
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Node = any
+// Sizes include padding: satori defaults to content-box, as CSS does.
 const el = (type: string, style: Record<string, unknown>, children?: Node[] | string | Node): Node =>
-  ({ type, props: { style, ...(children !== undefined ? { children } : {}) } })
+  ({ type, props: { style: { boxSizing: "border-box", ...style }, ...(children !== undefined ? { children } : {}) } })
 
 /** Shorten on a word boundary; satori has no reliable multi-line clamp. */
 export function clip(text: string, max: number): string {
