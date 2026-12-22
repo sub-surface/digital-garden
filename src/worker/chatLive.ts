@@ -149,6 +149,13 @@ export async function handleChatLive(request: Request, env: Env, url: URL): Prom
   const known = await siteDb(env).prepare("SELECT 1 FROM rooms WHERE id = ? AND archived = 0").bind(room).first()
   if (!known) return jsonResponse({ error: "No such room" }, 404)
 
+  // verifyAuth may answer from another isolate's minute-old cache. Fine for one
+  // request, but a socket outlives it, and closeSockets has already been and gone.
+  if (auth.apiKeyId) {
+    const live = await siteDb(env).prepare("SELECT 1 FROM api_keys WHERE id = ? AND revoked_at IS NULL").bind(auth.apiKeyId).first()
+    if (!live) return jsonResponse({ error: "Unauthorized" }, 401)
+  }
+
   const stub = env.CHAT_ROOMS.get(env.CHAT_ROOMS.idFromName(room))
   return stub.fetch("https://chat-room/connect", {
     headers: { Upgrade: "websocket", "X-Chat-User": JSON.stringify({ id: auth.id, username: auth.username, key: auth.apiKeyId } satisfies Who) },

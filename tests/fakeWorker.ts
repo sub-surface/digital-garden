@@ -137,6 +137,8 @@ export function fakeSite() {
       get: (room: string) => ({
         broadcast: async (event: string) => { live.push({ room, event: JSON.parse(event) }) },
         hangUp: async (tag: string) => { hungUp.push({ room, tag }) },
+        // The real one answers 101, which a Response can't carry in Node.
+        fetch: async (_url: string, init: RequestInit) => json({ room, who: JSON.parse(new Headers(init.headers).get("X-Chat-User")!) }),
       }),
     },
     ASSETS: {
@@ -149,12 +151,12 @@ export function fakeSite() {
     },
   }
 
-  async function call(method: string, path: string, opts: { as?: string; body?: unknown; type?: string } = {}) {
+  async function call(method: string, path: string, opts: { as?: string; body?: unknown; type?: string; headers?: Record<string, string> } = {}) {
     const later: Promise<unknown>[] = []
     const raw = opts.body instanceof Uint8Array
     const res = await worker.fetch(new Request(`https://subsurfaces.net${path}`, {
       method,
-      headers: { ...(opts.as ? { Authorization: `Bearer ${opts.as}` } : {}), "Content-Type": opts.type ?? "application/json" },
+      headers: { ...(opts.as ? { Authorization: `Bearer ${opts.as}` } : {}), "Content-Type": opts.type ?? "application/json", ...opts.headers },
       body: opts.body === undefined ? undefined : raw ? (opts.body as BodyInit) : JSON.stringify(opts.body),
     }) as any, env as any, { waitUntil: (p: Promise<unknown>) => { later.push(p) } } as any) as unknown as Response
     const text = await res.text()

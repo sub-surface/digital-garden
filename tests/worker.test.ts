@@ -33,6 +33,19 @@ describe("API keys", () => {
     expect((await site.call("DELETE", `/api/keys/${id}`, { as: u.token })).status).toBe(200)
     expect(site.hungUp).toEqual([{ room: "general", tag: `key:${id}` }])
   })
+
+  it("open no socket once revoked, even where the sign-in is still cached", async () => {
+    const u = site.user("editor", "someone")
+    site.room("general")
+    const key = await site.apiKey(u)
+    const connect = async () => (await site.call("GET", "/api/chat/live?room=general", {
+      headers: { Upgrade: "websocket", Origin: "https://subsurfaces.net", "Sec-WebSocket-Protocol": `subsurfaces.chat, ${key}` },
+    })).status
+    expect(await connect()).toBe(200)
+    // Revoked by another isolate: this one's cache isn't told.
+    site.sql.exec("UPDATE api_keys SET revoked_at = '2026-01-01'")
+    expect(await connect()).toBe(401)
+  })
 })
 
 describe("bans", () => {
