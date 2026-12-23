@@ -3,13 +3,14 @@
  * copies) and a moment in a track (`music:Eden@1:32`).
  */
 import assert from "node:assert/strict"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import sharp from "sharp"
 import { publishMedia } from "./images"
 import { sizedImage, sizedUrl } from "../src/lib/images"
 import { parseMarkdown } from "../src/lib/markdown"
+import { pipelineHost, setPipelineHost } from "../src/lib/pipeline-host"
 import { findTrack, formatMoment, parseMusicHref, splitMoment } from "../src/lib/musicLink"
 
 // --- Addresses
@@ -46,18 +47,21 @@ try {
   rmSync(dir, { recursive: true, force: true })
 }
 
-// --- In a note: the first picture loads at once, the rest wait; every copy it offers exists
-const dims = JSON.parse(readFileSync("public/image-dimensions.json", "utf8")) as Record<string, { width: number }>
-const [wide] = Object.entries(dims).find(([src, d]) => d.width > 1920 && /\.jpe?g$/i.test(src))!
-const { html } = await parseMarkdown(`![[${wide.slice("/content/Media/".length)}]]\n\n![a](<${wide}>)`)
+// --- In a note: the first picture loads at once, the rest wait. (CI tests before
+// it builds, so the sizes come from here and not from public/.)
+const host = pipelineHost()
+setPipelineHost({
+  ...host,
+  manifest: <T>(file: string, fallback: T) =>
+    file === "image-dimensions.json" ? ({ "/content/Media/a b.jpg": { width: 2560, height: 1700 } } as T) : host.manifest(file, fallback),
+})
+const { html } = await parseMarkdown("![[a b.jpg]]\n\n![a](</content/Media/a b.jpg>)\n\n![new](</content/Media/uncommitted.jpg>)")
+setPipelineHost(host)
 const imgs = html.match(/<img[^>]*>/g)!
-assert.equal(imgs.length, 2)
+assert.equal(imgs.length, 3)
 assert(!/loading=/.test(imgs[0]) && /loading="lazy"/.test(imgs[1]))
-for (const img of imgs) {
-  const urls = /srcset="([^"]+)"/.exec(img)![1].split(", ").map((part) => part.split(" ")[0])
-  assert.equal(urls.length, 3)
-  for (const url of urls) assert(existsSync(join("public", decodeURIComponent(url))), `${url} was not made`)
-}
+for (const img of imgs.slice(0, 2)) assert.match(img, /srcset="\/content\/Media\/_sized\/a%20b\.jpg\.640\.webp 640w, \S+ 1280w, \S+ 1920w"/)
+assert(!/srcset/.test(imgs[2]), "a picture the build hasn't measured has no copies to offer")
 
 // --- Moments
 assert.deepEqual(splitMoment("hello@1:32"), { name: "hello", at: 92 })
@@ -71,15 +75,14 @@ const shelf = [{ title: "ultrakilla (Mix)", slug: "music/a" }, { title: "ultraki
 assert.deepEqual(["ULTRAKILLA", "sweden", "six-ways", "x", "gone", ""].map((n) => findTrack(shelf, n)), [1, 2, 2, -1, -1, -1])
 assert.match((await parseMarkdown("```telescopic\n- a\n\t- [Hello](music:hello@1:32)\n```")).html, /<a href="music:hello@1:32"[^>]*>Hello<\/a>/)
 
-// --- The notes as built: a moment must be inside its track; a missing track is reported
+// --- The notes themselves: a moment must be inside its track; a missing track is reported
 const tracks = JSON.parse(readFileSync("public/music.json", "utf8")) as { title: string; slug: string; duration?: number }[]
 const missing: string[] = []
-for (const file of readdirSync("public/notes", { recursive: true }).map(String).filter((f) => f.endsWith(".json"))) {
-  const note = JSON.parse(readFileSync(join("public/notes", file), "utf8")) as { html?: string }
-  for (const [, href] of (note.html ?? "").matchAll(/href="(music:[^"]*)"/g)) {
+for (const file of readdirSync("content", { recursive: true }).map(String).filter((f) => /\.mdx?$/.test(f) && !/^(Misc|templates|private)\b/.test(f))) {
+  for (const [, href] of readFileSync(join("content", file), "utf8").matchAll(/\]\(<?(music:[^)>]+)>?\)/g)) {
     const { name, at } = parseMusicHref(href)!
     const track = tracks[findTrack(tracks, name)]
-    if (!track) missing.push(`${file.replace(/\.json$/, "")} → ${name}`)
+    if (!track) missing.push(`${file} → ${name}`)
     else if (at !== null && track.duration) assert(at < track.duration, `${file}: ${href} is past the end of the track (${formatMoment(track.duration)})`)
   }
 }
