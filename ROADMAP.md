@@ -4,7 +4,7 @@ The **engineering** docket: open technical work only. The creative docket and
 the session plan live in [`docs/ideas.md`](docs/ideas.md); the reset's record
 is [`docs/garden-reset.md`](docs/garden-reset.md). Anything that is a feature
 or a toy goes in `ideas.md`, not here, so the two lists never overlap.
-Reconciled against the working tree 2026-11-10.
+Reconciled against the working tree 2026-12-23.
 
 Conventions
 - `[ ]` open, `[~]` partly done (the note says what remains), `★` high win for effort.
@@ -40,7 +40,9 @@ Conventions
 
 - [ ] ★ **Benchmark the static pipeline**: Lighthouse FCP/LCP on mobile and desktop, then a budget
       per route class in `lighthouserc.json`.
-- [ ] Image optimisation: `sharp` WebP variants plus `<picture>`/srcset (pairs with `image-dimensions.json`).
+- [x] Image optimisation (2026-12-23): `scripts/images.ts` resizes `content/Media` at build time, `srcset` from
+      `src/lib/images.ts`. Remaining: the animated GIFs (four at 5 to 7 MB; short looping videos would be far
+      smaller), and a per-page weight budget in CI (Lighthouse only visits the homepage, so it never saw 83 MB notes).
 - [ ] Resource/lingering-state sweep: intervals, listeners, audio contexts on unmount.
 - [ ] OG gen: SVG image support (satori cannot load `.svg`; rasterise via `sharp`, or skip).
 - [ ] OG gen: generative card per coverless note (seed a motif from the primary tag; extends `og-system.ts`).
@@ -91,9 +93,11 @@ Conventions
 
 ## 9. Music (engineering)
 
-- [ ] Scratch latency: prewarm/cache the AudioWorklet; profile the scratch path (ideas.md session 3).
+- [x] Scratch latency: one persistent worklet per visit, each track loaded into it once (2026-12-08).
+- [x] Links to a moment, `music:Eden@1:32` (2026-12-23; `src/lib/musicLink.ts`).
+- [ ] The m0rvidd overhaul of the player and the music room: [`docs/music-overhaul.md`](docs/music-overhaul.md).
 - [ ] Unify the garden player with the OS Media Player: one queue, stable slugs, the EQ/filter rack.
-- [ ] `music.subsurfaces.net` (independent origin, handoff via `?track=&t=`).
+- [x] `music.subsurfaces.net` (independent origin, handoff via `?track=&t=&play=1`; 2026-12-08).
 
 ## 10. SUBSURFACES 95 (OS shell)
 

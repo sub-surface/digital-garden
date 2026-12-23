@@ -2,7 +2,7 @@
 
 The creative docket: what's next, what's someday, and what we decided not to
 do. Technical work lives in [`../ROADMAP.md`](../ROADMAP.md); the reset record is [`garden-reset.md`](./garden-reset.md). Status
-as of 2026-12-07 (pruned with the owner 2026-11-08).
+as of 2026-12-23 (pruned with the owner 2026-11-08).
 
 ## The session plan
 
@@ -36,7 +36,17 @@ end of this list, give or take the canvas.
    and `mode`.
 7. **Sky, part 2.** The Haecceity, bottles and the moon (below). (The
    accurate orrery shipped 2026-11-09.)
-8. **The 404 roguelike.** Small, abstract, visual, endlessly permutable.
+8. **The 404 roguelike.** Small, abstract, visual, endlessly permutable. Must
+   run on the 404 page and with no connection. Proposed 2026-12-23: **Dead
+   Link**. The missing address is the seed, so every broken link is its own
+   dungeon and sharing the link shares the level. Each part of the path is a
+   floor; you have 404 steps; the exits are doors to real pages with similar
+   names. The walls are a cellular automaton that advances one generation each
+   time you move, with a rule drawn from the address, so each floor has its own
+   physics. Earlier deaths at the same address stay as ghosts. Offline: one
+   module with no assets inside the 404 chunk, plus the same file as
+   `offline.html`, served by a small service worker when a page can't load.
+   Side joke: a one-line version that plays in the tab's title.
 9. **The infinite canvas** (probably two sessions). Built as a room that
    reads the corpus, so it can't break the reader. It is the natural
    evolution of the site's original idea, Matuschak-style notes opening to
@@ -56,7 +66,7 @@ ready the material is.
   nothing. The site's own theme (the history of images, what is in a picture
   that nobody saw) told through archival astronomy. *Wait for the RNAAS
   submission and the original-plate check;* the daily note
-  `14-10-26` is held (`public: false`) until then. Source:
+  `14-10-26` is held (`public: false`, its card removed) until then. Source:
   `astro-theory/docs/manuscripts/v347nor_rnaas.md`.
 - **The name goes, the frame stays.** The neuron atlas's identity studies
   (S18 to S21, the persona hunt) as a piece on personal identity: a self that
@@ -120,8 +130,7 @@ ready the material is.
   justification), perhaps a seasonal "issue" beside the print shop.
 - **Music, further.** Side A / Side B (albums as two sides, a needle drop,
   the run-out groove crackling until you lift the needle); the crate (flick
-  through sleeves instead of a list); links to a moment (`music:hello@1:32`
-  starts there, so essays can cite a bar); listening mode (the background
+  through sleeves instead of a list); listening mode (the background
   follows the audio: bass tightens the flock, transients bring lightning,
   the rivers quicken).
   Proposed 2026-12-08, not yet built: wear (much-played records gain scuffs
@@ -183,6 +192,13 @@ ready the material is.
   or belong in the arcade.)
 
 ## Done
+
+- Links to a moment in a track (2026-12-23): `[the drop](music:Eden@1:32)`
+  in a note starts there; `play eden@1:32` and `moment` (copies the link for
+  where the needle is) in the prompt. A link to a track that isn't in the
+  library looks like a missing page instead of doing nothing.
+- Photographs at the size they're shown (2026-12-23): capped at 2560px with
+  WebP copies down to 640px, made by the build (`scripts/images.ts`).
 
 - The turntable as an instrument (2026-12-08). A deck strip under the
   transport: 33 / 45, a ±8% pitch fader (speed and pitch together, as on
