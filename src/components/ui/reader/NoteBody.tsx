@@ -10,6 +10,8 @@ import { FolderPage } from "./FolderPage"
 import { SYSTEM_PAGES } from "@/config/system-pages"
 import { normalizeSlug } from "@/lib/slug"
 import { resolveSlug } from "@/lib/content-loader"
+import { sizedImage } from "@/lib/images"
+import { findTrack, formatMoment, parseMusicHref } from "@/lib/musicLink"
 
 // `music` is an alias for the music-library system page used in older links.
 const SYSTEM_ALIASES: Record<string, string> = { music: "music-library" }
@@ -48,20 +50,29 @@ export function NoteBody({ slug: rawSlug, onLoad }: Props) {
   const { playTrack, tracks } = useMusic()
   useTelescopicHandlers(contentRef)
 
+  // A music: link says what it will do, and says so if it can't.
+  useEffect(() => {
+    if (!tracks.length) return
+    contentRef.current?.querySelectorAll<HTMLAnchorElement>('a[href^="music:"]').forEach((link) => {
+      const { name, at } = parseMusicHref(link.getAttribute("href"))!
+      const track = tracks[findTrack(tracks, name)]
+      link.classList.toggle("music-missing", !track)
+      link.title = !track ? `"${name}" isn't in the music library` : `Play ${track.title}${at === null ? "" : ` from ${formatMoment(at)}`}`
+    })
+  }, [tracks, bodyHtml])
+
   // Intercept music: links
   useEffect(() => {
     if (!contentRef.current) return
 
     const handleClick = (e: MouseEvent) => {
       const target = e.target as HTMLElement
-      const link = target.closest("a")
-      if (link && link.getAttribute("href")?.startsWith("music:")) {
+      const music = parseMusicHref(target.closest("a")?.getAttribute("href"))
+      if (music) {
         e.preventDefault()
-        const trackName = link.getAttribute("href")!.slice(6)
-        // Match by title (case-insensitive) — what authors write in links
-        const idx = tracks.findIndex(t => t.title.toLowerCase() === trackName.toLowerCase())
+        const idx = findTrack(tracks, music.name)
         if (idx !== -1) {
-          playTrack(idx)
+          playTrack(idx, -1, music.at ?? undefined)
           const state = useStore.getState()
           if (state.music === "closed") state.setMusic("bar")
         }
@@ -187,7 +198,7 @@ export function NoteBody({ slug: rawSlug, onLoad }: Props) {
     <div ref={contentRef} className="note-content">
       {posterSrc && (
         <figure className="note-poster">
-          <img src={posterSrc} alt={(frontmatter.title as string) || ""} loading="lazy" />
+          <img {...sizedImage(posterSrc, "(max-width: 800px) 100vw, 400px")} alt={(frontmatter.title as string) || ""} loading="lazy" />
         </figure>
       )}
       {bodyHtml !== null ? (

@@ -4,6 +4,7 @@ import { useNavigate } from "@tanstack/react-router"
 import { useShell } from "@/hooks/useShell"
 import { loadNote, type NoteData } from "@/lib/note-loader"
 import type { NoteMetadata } from "@/types/content"
+import { sizedImage } from "@/lib/images"
 
 interface PreviewState {
   id: string
@@ -456,7 +457,7 @@ function PreviewCard({ state, onOpen, onEnter }: {
         <>
           {state.image && (
             <div className="link-preview__image">
-              <img src={state.image} alt="" width={dims?.width} height={dims?.height} onError={(e) => { (e.currentTarget.parentElement!).style.display = "none" }} />
+              <img {...sizedImage(state.image, "360px")} alt="" width={dims?.width} height={dims?.height} onError={(e) => { (e.currentTarget.parentElement!).style.display = "none" }} />
             </div>
           )}
           <div className="link-preview__body">

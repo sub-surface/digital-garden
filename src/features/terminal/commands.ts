@@ -18,6 +18,7 @@ import type { Surface } from "./types"
 import { SITE_COMMANDS } from "./siteCommands"
 import { findNote, matchesPrefix, noteCompletions } from "./notes"
 import { ROOMS, type RoomCommand } from "@/rooms"
+import { findTrack, formatMoment, splitMoment } from "@/lib/musicLink"
 
 // ---------------------------------------------------------------------------
 // helpers
@@ -417,7 +418,7 @@ const music: TerminalCommand[] = [
   {
     name: "play",
     group: "music",
-    help: { usage: "play [track]", description: "Play a track, or resume" },
+    help: { usage: "play [track][@1:32]", description: "Play a track (from a moment), or resume" },
     complete: (ctx, value) => matchesPrefix(ctx.music.tracks.map((track) => track.title), value),
     run: (ctx, args) => {
       const { tracks } = ctx.music
@@ -426,11 +427,12 @@ const music: TerminalCommand[] = [
         ctx.music.togglePlay()
         return ctx.print(ctx.music.isPlaying ? "paused" : "playing", "accent")
       }
-      const q = args.join(" ").toLowerCase()
-      const idx = tracks.findIndex((t) => t.title.toLowerCase().includes(q))
-      if (idx === -1) return ctx.print(`play: no track matching '${args.join(" ")}'`, "error")
-      ctx.music.playTrack(idx)
-      ctx.print(`♪ ${tracks[idx].title}`, "accent")
+      const { name, at } = splitMoment(args.join(" "))
+      const named = name ? findTrack(tracks, name) : ctx.music.currentTrackIndex // `play @1:32`: this one, from there
+      const idx = named !== -1 ? named : tracks.findIndex((t) => t.title.toLowerCase().includes(name.toLowerCase()))
+      if (idx === -1) return ctx.print(`play: no track matching '${name}'`, "error")
+      ctx.music.playTrack(idx, -1, at ?? undefined)
+      ctx.print(`♪ ${tracks[idx].title}${at === null ? "" : ` from ${formatMoment(at)}`}`, "accent")
     },
   },
   {

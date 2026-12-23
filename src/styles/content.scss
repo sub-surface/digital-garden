@@ -209,7 +209,8 @@
 // A wikilink whose page isn't written yet (remark-wikilinks `isMissingTarget`).
 // Still a link (its 404 page lists who wants it, and the wiki offers to start
 // it) but visibly provisional: muted, dotted, with a small open-circle mark.
-.missing-link {
+.missing-link,
+.music-missing {
   color: var(--color-text-muted) !important;
   text-decoration: underline dotted !important;
   text-decoration-color: color-mix(in srgb, var(--color-text-muted) 60%, transparent) !important;

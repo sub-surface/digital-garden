@@ -24,6 +24,7 @@ import { drawerBlurb, drawerPick, drawerWhen } from "@/lib/drawer"
 import { splitCapture } from "@/lib/seedling"
 import { isLandableNote } from "@/hooks/useRandomNote"
 import { isIsoDate, localIso } from "@/lib/iso-day"
+import { formatMoment } from "@/lib/musicLink"
 
 const PARTICLES: Particle[] = ["snow", "leaves", "blossom", "motes", "rain"]
 
@@ -168,6 +169,19 @@ export const SITE_COMMANDS: TerminalCommand[] = [
     only: ["dock"],
     help: { usage: "share", description: "Copy this page's address" },
     run: (ctx) => copy(ctx, window.location.href, "link"),
+  },
+  {
+    name: "moment",
+    group: "music",
+    only: ["dock"],
+    help: { usage: "moment", description: "Copy a link to this moment of the track, for a note" },
+    run: (ctx) => {
+      const track = ctx.music.tracks[ctx.music.currentTrackIndex]
+      if (!track) return ctx.print("nothing on the turntable.", "muted")
+      const at = formatMoment(ctx.music.position())
+      const label = track.title.replace(/[[\]]/g, "\\$&") // "Sweden [C418 Ahh Mix]" would end the link text early
+      return copy(ctx, `[${label}, ${at}](<music:${track.title}@${at}>)`, "link")
+    },
   },
   {
     name: "bg",

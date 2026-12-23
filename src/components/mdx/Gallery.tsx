@@ -1,5 +1,6 @@
 import styles from "./MDXComponents.module.scss"
 import { useStore } from "@/store"
+import { sizedImage } from "@/lib/images"
 
 interface GalleryProps {
   images: {
@@ -20,7 +21,7 @@ export function Gallery({ images, columns = 2 }: GalleryProps) {
         return (
           <figure key={i} className={styles.figure}>
             <img 
-              src={img.src} 
+              {...sizedImage(img.src, `(max-width: 800px) 100vw, ${Math.round(900 / columns)}px`, dims?.width)}
               alt={img.alt || `Gallery image ${i + 1}`} 
               width={dims?.width}
               height={dims?.height}

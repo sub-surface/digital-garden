@@ -23,6 +23,7 @@ import { SYSTEM_PAGE_META } from "../src/config/system-pages-meta"
 import { emitPrerender } from "./emit-prerender"
 import { emitSearchIndex } from "./emit-search-index"
 import { emitGraph } from "./emit-graph"
+import { publishMedia } from "./images"
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const CONTENT_DIR = path.resolve(__dirname, "../content")
@@ -425,90 +426,27 @@ function emitPublicContentCopies({ files }: Model) {
   console.log(`  public/content/: ${files.length} files copied`)
 }
 
-function emitMediaAndDimensions({ heldMedia }: Model) {
+async function emitMediaAndDimensions({ heldMedia }: Model) {
   const mediaDir = path.join(CONTENT_DIR, "Media")
   if (!fs.existsSync(mediaDir)) return
 
-  const publicContent = path.join(PUBLIC_DIR, "content")
-  function copyDirRecursive(src: string, dest: string) {
-    fs.mkdirSync(dest, { recursive: true })
-    for (const entry of fs.readdirSync(src, { withFileTypes: true })) {
-      const srcPath = path.join(src, entry.name)
-      const destPath = path.join(dest, entry.name)
-      if (entry.isDirectory()) copyDirRecursive(srcPath, destPath)
-      else if (heldMedia.has(entry.name.toLowerCase())) fs.rmSync(destPath, { force: true }) // a copy from when it was public
-      else fs.copyFileSync(srcPath, destPath)
-    }
-  }
-  copyDirRecursive(mediaDir, path.join(publicContent, "Media"))
-  console.log("  public/content/Media/: media assets copied")
+  const started = Date.now()
+  const cacheDir = path.resolve(__dirname, "../node_modules/.cache/garden-images")
+  const media = await publishMedia(mediaDir, path.join(PUBLIC_DIR, "content", "Media"), cacheDir, heldMedia)
+  console.log(`  public/content/Media/: ${media.count} files, ${Object.keys(media.sizes).length} photographs sized (${media.made} new) in ${Date.now() - started}ms`)
 
   // Emit intrinsic image dimensions so <img> tags can reserve layout space
   // (fixes Cumulative Layout Shift). Keyed by the same /content/Media/... path
   // that rehype-image-paths produces at runtime.
-  // Zero-dependency native image header parser for PNG, JPEG, GIF, WebP, and SVG.
-  // Eliminates external image-size dependency and its parser CVEs.
-  function getNativeImageDimensions(buf: Buffer): { width: number; height: number } | null {
+  // sharp has measured the photographs (as served: upright, resized); GIF and
+  // SVG are copied as they are and read here.
+  function readGifOrSvgSize(buf: Buffer): { width: number; height: number } | null {
     if (buf.length < 8) return null
-
-    // PNG: IHDR width at byte 16, height at byte 20
-    if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) {
-      if (buf.length >= 24) {
-        return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) }
-      }
-    }
 
     // GIF: width at byte 6, height at byte 8
     if (buf.toString("ascii", 0, 3) === "GIF") {
       if (buf.length >= 10) {
         return { width: buf.readUInt16LE(6), height: buf.readUInt16LE(8) }
-      }
-    }
-
-    // WebP: RIFF...WEBP
-    if (buf.toString("ascii", 0, 4) === "RIFF" && buf.toString("ascii", 8, 12) === "WEBP") {
-      const chunk = buf.toString("ascii", 12, 16)
-      if (chunk === "VP8X" && buf.length >= 30) {
-        const width = 1 + buf[24] + (buf[25] << 8) + (buf[26] << 16)
-        const height = 1 + buf[27] + (buf[28] << 8) + (buf[29] << 16)
-        return { width, height }
-      }
-      if (chunk === "VP8 " && buf.length >= 30) {
-        const width = buf.readUInt16LE(26) & 0x3fff
-        const height = buf.readUInt16LE(28) & 0x3fff
-        return { width, height }
-      }
-      if (chunk === "VP8L" && buf.length >= 25) {
-        const b1 = buf[21], b2 = buf[22], b3 = buf[23], b4 = buf[24]
-        const width = 1 + (((b2 & 0x3f) << 8) | b1)
-        const height = 1 + (((b4 & 0xf) << 10) | (b3 << 2) | ((b2 & 0xc0) >> 6))
-        return { width, height }
-      }
-    }
-
-    // JPEG: scan markers for SOF0-SOF3, SOF5-SOF7, SOF9-SOF11, SOF13-SOF15
-    if (buf[0] === 0xff && buf[1] === 0xd8) {
-      let offset = 2
-      while (offset < buf.length - 1) {
-        if (buf[offset] !== 0xff) {
-          offset++
-          continue
-        }
-        const marker = buf[offset + 1]
-        if (marker === 0xd9 || marker === 0xda) break
-        if (offset + 4 > buf.length) break
-        const len = buf.readUInt16BE(offset + 2)
-        if (
-          (marker >= 0xc0 && marker <= 0xc3) ||
-          (marker >= 0xc5 && marker <= 0xc7) ||
-          (marker >= 0xc9 && marker <= 0xcb) ||
-          (marker >= 0xcd && marker <= 0xcf)
-        ) {
-          if (offset + 9 <= buf.length) {
-            return { height: buf.readUInt16BE(offset + 5), width: buf.readUInt16BE(offset + 7) }
-          }
-        }
-        offset += 2 + len
       }
     }
 
@@ -525,8 +463,9 @@ function emitMediaAndDimensions({ heldMedia }: Model) {
     return null
   }
 
-  const DIMENSION_EXTS = new Set([".png", ".jpg", ".jpeg", ".webp", ".gif", ".avif", ".svg"])
+  const DIMENSION_EXTS = new Set([".gif", ".svg"])
   const dimensions: Record<string, { width: number; height: number }> = {}
+  for (const [rel, size] of Object.entries(media.sizes)) dimensions[`/content/Media/${rel}`] = size
 
   function scanDimensions(dir: string, relPrefix: string) {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -538,7 +477,7 @@ function emitMediaAndDimensions({ heldMedia }: Model) {
         continue
       } else if (DIMENSION_EXTS.has(path.extname(entry.name).toLowerCase())) {
         try {
-          const dims = getNativeImageDimensions(fs.readFileSync(abs))
+          const dims = readGifOrSvgSize(fs.readFileSync(abs))
           if (dims && dims.width && dims.height) {
             dimensions[`/content/Media/${rel}`] = { width: dims.width, height: dims.height }
           }
@@ -716,7 +655,7 @@ async function main() {
 
   // Image dimensions first: the note renderer (rehype-image-paths) reads
   // public/image-dimensions.json while rendering, for width/height (CLS).
-  emitMediaAndDimensions(model)
+  await emitMediaAndDimensions(model)
 
   // Pre-render static HTML fragments (ROADMAP §5 / SSG Pipeline Phase 1)
   const prerender = await emitPrerender(model, CONTENT_DIR, PUBLIC_DIR)

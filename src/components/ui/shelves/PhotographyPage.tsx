@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react"
 import { ImageLightbox } from "@/components/ui/reader/ImageLightbox"
 import styles from "./Collections.module.scss"
+import { sizedImage } from "@/lib/images"
 
 interface AlbumPhoto {
   file: string
@@ -15,6 +16,9 @@ interface Album {
   cover?: string
   photos: AlbumPhoto[]
 }
+
+/** How wide the grids draw a picture. */
+const THUMB = "(max-width: 800px) 100vw, 400px"
 
 function photoSrc(file: string) {
   return `/content/Media/${file}`
@@ -56,7 +60,7 @@ export function PhotoAlbums() {
         <div className={styles.photoGrid}>
           {activeAlbum.photos.map((p, i) => (
             <div key={i} className={styles.photoItem} onClick={() => setLightboxIndex(i)}>
-              <img src={photoSrc(p.file)} alt={p.caption ?? p.file} loading="lazy" />
+              <img {...sizedImage(photoSrc(p.file), THUMB)} alt={p.caption ?? p.file} loading="lazy" />
               {p.caption && (
                 <div className={styles.photoOverlay}><span>{p.caption}</span></div>
               )}
@@ -90,7 +94,7 @@ export function PhotoAlbums() {
         <div key={album.slug} className={styles.albumCard} onClick={() => setActiveAlbum(album)}>
           <div className={styles.albumCover}>
             {album.cover
-              ? <img src={photoSrc(album.cover)} alt={album.title} loading="lazy" />
+              ? <img {...sizedImage(photoSrc(album.cover), THUMB)} alt={album.title} loading="lazy" />
               : <div className={styles.albumCoverPlaceholder} />
             }
             <div className={styles.albumCoverOverlay}>

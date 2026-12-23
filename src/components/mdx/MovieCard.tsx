@@ -1,5 +1,6 @@
 import { Link } from "@tanstack/react-router"
 import styles from "./MDXComponents.module.scss"
+import { sizedImage } from "@/lib/images"
 
 interface MovieCardProps {
   title: string
@@ -15,7 +16,7 @@ export function MovieCard({ title, director, year, poster, rating, link }: Movie
     <div className={styles.movieCard}>
       {poster && (
         <div className={styles.poster}>
-          <img src={poster} alt={title} />
+          <img {...sizedImage(poster, "200px")} alt={title} loading="lazy" />
         </div>
       )}
       <div className={styles.info}>

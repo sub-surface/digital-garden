@@ -113,7 +113,8 @@ interface MusicContextType {
   currentTrackIndex: number
   isPlaying: boolean
   volume: number
-  playTrack: (target: number | string, queuePosition?: number) => void
+  /** Play a track (again: pause it). With `at`, start from that second, wherever the needle was. */
+  playTrack: (target: number | string, queuePosition?: number, at?: number) => void
   togglePlay: () => void
   stop: () => void
   nextTrack: () => void
@@ -420,6 +421,7 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     trackIndex: number,
     nextQueueIndex: number,
     allowCrossfade: boolean,
+    startAt = 0,
   ) => {
     const nextTrack = tracksRef.current[trackIndex]
     if (!nextTrack) return
@@ -453,7 +455,8 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       incoming.src = nextTrack.audio
       incoming.load()
     }
-    try { incoming.currentTime = 0 } catch { /* metadata has not loaded yet */ }
+    // Before the metadata is in, this is where playback will begin.
+    try { incoming.currentTime = startAt } catch { /* metadata has not loaded yet */ }
     incoming.volume = context ? 1 : volumeRef.current
 
     const incomingGain = deckGainRefs.current[incomingDeck]
@@ -483,6 +486,8 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       return
     }
     if (transition !== transitionRef.current) return
+    // Still silent here: make sure the needle is where the link asked.
+    if (startAt > 0 && Math.abs(incoming.currentTime - startAt) > 1) incoming.currentTime = Math.min(startAt, incoming.duration || startAt)
 
     activeDeckRef.current = incomingDeck
     audioRef.current = incoming
@@ -490,7 +495,7 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     queueIndexRef.current = nextQueueIndex
     setCurrentTrackIndex(trackIndex)
     setQueueIndex(nextQueueIndex)
-    setCurrentTime(0)
+    setCurrentTime(startAt)
     setProgress(0)
     setDuration(nextTrack.duration ?? 0)
     autoCrossfadeArmedRef.current = false
@@ -552,7 +557,7 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setProgress(0)
   }, [cancelCrossfade])
 
-  const playTrack = useCallback((target: number | string, nextQueueIndex = -1) => {
+  const playTrack = useCallback((target: number | string, nextQueueIndex = -1, at?: number) => {
     const index = typeof target === "number"
       ? target
       : tracksRef.current.findIndex((track) => track.slug === target)
@@ -560,10 +565,19 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (index === currentTrackIndexRef.current) {
       queueIndexRef.current = nextQueueIndex
       setQueueIndex(nextQueueIndex)
+      if (at !== undefined) {
+        const audio = audioRef.current
+        // A track restored from the last visit may not have loaded yet; it
+        // picks its place up from resumeTimeRef when it does.
+        if (audio && audio.readyState > 0) audio.currentTime = Math.min(at, audio.duration || at)
+        else resumeTimeRef.current = at
+        setCurrentTime(at)
+        if (isPlayingRef.current) return
+      }
       togglePlay()
       return
     }
-    void transitionToTrack(index, nextQueueIndex, true)
+    void transitionToTrack(index, nextQueueIndex, true, at)
   }, [togglePlay, transitionToTrack])
 
   const setVolume = useCallback((nextVolume: number) => {

@@ -2,6 +2,7 @@ import { visit } from "unist-util-visit"
 import type { Root, Element } from "hast"
 import { videoEmbedFromUrl, VIDEO_IFRAME_ALLOW } from "./videoEmbed"
 import { pipelineHost } from "./pipeline-host"
+import { isSizedImage, sizedImage } from "./images"
 
 interface Dimensions {
   width: number
@@ -21,11 +22,16 @@ function loadDimensions(): Record<string, Dimensions> {
  * Rehype plugin that transforms relative image paths to /content/Media/ and
  * stamps intrinsic width/height so the browser can reserve layout space
  * (eliminates Cumulative Layout Shift). Author-supplied width/height are kept.
+ * Photographs also get a srcset of smaller WebP copies (images.ts), and every
+ * image after the first waits until it is nearly on screen.
  */
+const COLUMN = "(max-width: 800px) 100vw, 900px" // --article-width, the widest a note draws one
+
 export function rehypeImagePaths() {
   const dimensions = loadDimensions()
 
   return (tree: Root) => {
+    let images = 0
     visit(tree, "element", (node: Element, _index, parent) => {
       if (node.tagName === "img" && node.properties) {
         const src = node.properties.src as string
@@ -72,13 +78,25 @@ export function rehypeImagePaths() {
         // `img { max-width:100%; height:auto }` keeps it responsive — the attrs
         // only fix the aspect ratio so nothing reflows once the image loads.
         const resolvedSrc = node.properties.src as string
-        const dims = dimensions[resolvedSrc]
+        let named = resolvedSrc
+        try { named = decodeURI(resolvedSrc) } catch { /* a stray % in the name: look it up as written */ }
+        const dims = dimensions[named]
         const hasAuthorSize =
           node.properties.width != null || node.properties.height != null
         if (dims && !hasAuthorSize && !resolvedSrc.endsWith(".svg")) {
           node.properties.width = dims.width
           node.properties.height = dims.height
         }
+        // Only photographs the build has measured have copies to offer (the
+        // desk's preview shows images that aren't committed yet).
+        if (dims && isSizedImage(resolvedSrc) && !node.properties.srcSet) {
+          const drawn = Number(hasAuthorSize && node.properties.width)
+          const { srcSet, sizes } = sizedImage(resolvedSrc, drawn > 0 ? `${drawn}px` : COLUMN, dims.width)
+          node.properties.srcSet = srcSet
+          node.properties.sizes = sizes
+        }
+        if (images++ > 0) node.properties.loading ??= "lazy"
+        node.properties.decoding ??= "async"
       }
     })
   }

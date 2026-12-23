@@ -86,7 +86,9 @@ export interface TerminalContext {
     currentTrackIndex: number
     isPlaying: boolean
     volume: number
-    playTrack: (index: number) => void
+    playTrack: (index: number, queuePosition?: number, at?: number) => void
+    /** Where the needle is, in seconds. */
+    position: () => number
     togglePlay: () => void
     nextTrack: () => void
     prevTrack: () => void

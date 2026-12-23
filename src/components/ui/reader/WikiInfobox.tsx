@@ -2,6 +2,7 @@ import { useState, useEffect } from "react"
 import { apiGet } from "@/lib/api"
 import { ImageLightbox } from "@/components/ui/reader/ImageLightbox"
 import styles from "./WikiInfobox.module.scss"
+import { sizedImage } from "@/lib/images"
 
 interface ClaimData {
   username: string
@@ -79,7 +80,7 @@ export function WikiInfobox({ type, data, slug }: Props) {
             onClick={() => setExpanded(true)}
             title="Click to expand"
           >
-            <img src={avatar} alt={title} className={styles.avatar} onError={(e) => {
+            <img {...sizedImage(avatar, "300px")} alt={title} className={styles.avatar} onError={(e) => {
               (e.target as HTMLImageElement).style.display = 'none'
             }} />
           </div>

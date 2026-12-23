@@ -1,5 +1,6 @@
 import { Link } from "@tanstack/react-router"
 import styles from "./MDXComponents.module.scss"
+import { sizedImage } from "@/lib/images"
 
 interface BookCardProps {
   title: string
@@ -15,7 +16,7 @@ export function BookCard({ title, author, cover, rating, status, link }: BookCar
     <div className={styles.bookCard}>
       {cover && (
         <div className={styles.cover}>
-          <img src={cover} alt={title} />
+          <img {...sizedImage(cover, "200px")} alt={title} loading="lazy" />
         </div>
       )}
       <div className={styles.info}>

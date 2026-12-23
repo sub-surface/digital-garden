@@ -38,7 +38,7 @@ const context: TerminalContext = {
   seed: { value: 0, display: "0x00000000", reseed: noop },
   music: {
     tracks: [], currentTrackIndex: 0, isPlaying: false, volume: 0,
-    playTrack: noop, togglePlay: noop, nextTrack: noop, prevTrack: noop, setVolume: noop,
+    playTrack: noop, position: () => 0, togglePlay: noop, nextTrack: noop, prevTrack: noop, setVolume: noop,
     deck: {
       pitch: 0, setPitch: noop, rpm: 33, setRpm: noop, highpassHz: 20, setHighpassHz: noop,
       lowpassHz: 20_000, setLowpassHz: noop, reverb: 0, setReverb: noop, crackle: false, setCrackle: noop,

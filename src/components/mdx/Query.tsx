@@ -6,6 +6,7 @@ import { classifyLayout } from "@/lib/layout"
 import { formatNoteDate } from "@/components/ui/reader/NoteHeader"
 import { dailyArtUrl, isDailySlug } from "@/lib/daily"
 import styles from "./Query.module.scss"
+import { sizedImage } from "@/lib/images"
 
 const pillStyle: React.CSSProperties = {
   display: "inline-block",
@@ -138,7 +139,7 @@ function EssayCard({ note, lead }: { note: NoteMetadata; lead: boolean }) {
     <a href={`/${note.slug}`} className={`internal-link ${styles.card} ${lead ? styles.lead : ""}`}>
       <div className={styles.media}>
         {src
-          ? <img src={src} alt="" loading="lazy" decoding="async" />
+          ? <img {...sizedImage(src, lead ? "(max-width: 800px) 100vw, 900px" : "(max-width: 800px) 100vw, 450px")} alt="" loading="lazy" decoding="async" />
           : <div className={styles.plate} aria-hidden="true"><span className={styles.initial}>{initial}</span></div>}
       </div>
       <div className={styles.body}>
