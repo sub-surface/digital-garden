@@ -14,7 +14,7 @@ import sharp from "sharp"
 import { CARD_WIDTHS, SERVED_MAX, SIZED_DIR, WIDE_WIDTH } from "../src/lib/images"
 
 /** Bump when the settings below change, to drop the cached copies. */
-const VERSION = 4
+const VERSION = 5
 /** A picture within SERVED_MAX is still re-encoded if it is heavier than this. */
 const HEAVY_BYTES = 900_000
 /** Whole pictures side by side, one thread each: quicker than one picture on every thread. */
@@ -37,17 +37,20 @@ async function resize(src: string, out: string): Promise<Size> {
     .resize({ width: SERVED_MAX, height: SERVED_MAX, fit: "inside", withoutEnlargement: true })
     .raw().toBuffer({ resolveWithObject: true })
   const pixels = () => sharp(data, { raw: { width: info.width, height: info.height, channels: info.channels } })
-  const original = (await sharp(src).metadata()).autoOrient
+  const meta = await sharp(src).metadata()
+  const original = meta.autoOrient
+  // Where and on what it was taken (GPS, camera serial): never published, however small the file.
+  const tagged = Boolean(meta.exif || meta.xmp || meta.iptc)
   let size: Size = original
 
-  if (Math.max(original.width, original.height) > SERVED_MAX || bytes > HEAVY_BYTES) {
+  if (Math.max(original.width, original.height) > SERVED_MAX || bytes > HEAVY_BYTES || tagged) {
     const file = path.join(out, "served")
     const served = await (ext === ".png" ? pixels().png({ compressionLevel: 9 })
       : ext === ".webp" ? pixels().webp({ quality: 84 })
       : pixels().jpeg({ quality: 80, progressive: true })
     ).toFile(file)
     // Re-encoding something already well packed can make it bigger; keep the original then.
-    if (served.size >= bytes) fs.rmSync(file)
+    if (served.size >= bytes && !tagged && info.width === original.width) fs.rmSync(file)
     else size = { width: info.width, height: info.height }
   }
   const widths = size.width > CARD_WIDTHS[1] ? [...CARD_WIDTHS, WIDE_WIDTH] : CARD_WIDTHS
