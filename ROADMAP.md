@@ -95,7 +95,8 @@ Conventions
 
 - [x] Scratch latency: one persistent worklet per visit, each track loaded into it once (2026-12-08).
 - [x] Links to a moment, `music:Eden@1:32` (2026-12-23; `src/lib/musicLink.ts`).
-- [ ] The m0rvidd overhaul of the player and the music room: [`docs/music-overhaul.md`](docs/music-overhaul.md).
+- [x] The record's faces (Score, Pressing, Disc) and `bpm` per track (2026-12-25).
+- [ ] The rest of the m0rvidd overhaul, player and music room: [`docs/music-overhaul.md`](docs/music-overhaul.md).
 - [ ] Unify the garden player with the OS Media Player: one queue, stable slugs, the EQ/filter rack.
 - [x] `music.subsurfaces.net` (independent origin, handoff via `?track=&t=&play=1`; 2026-12-08).
 

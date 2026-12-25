@@ -1,13 +1,14 @@
 # The m0rvidd overhaul: player and music room
 
-Proposal, 2026-12-23. Nothing here is built. It covers the player (dock, phone,
+Proposal, 2026-12-23; decisions added 2026-12-25. **Built so far: the record's
+three faces and the tempo they need.** The rest is a plan. It covers the player (dock, phone,
 floating, pop-out) and `music.subsurfaces.net`, using the new m0rvidd identity.
 This repo is public, so unreleased titles, track lists and sleeve art stay out
 of this file and out of git until release day (see "Releasing something").
 
 ## In short
 
-1. **Replace the record's face.** Three new ones: *Score*, *Pressing*, *Disc*.
+1. ~~**Replace the record's face.**~~ Done: *Score*, *Pressing*, *Disc*.
 2. **Give the music room a front door.** It is a popup with a turntable in it
    today. Make it the place to send someone: a shelf, a page per track, a page
    per release, each with its own link and share card.
@@ -18,22 +19,15 @@ of this file and out of git until release day (see "Releasing something").
 
 ## What is there now
 
-- `public/music.json`: 40 tracks, one flat list, newest first. No releases.
+- `public/music.json`: 44 tracks, one flat list. No releases.
 - One player component (`MusicPlayer.tsx`) in four places: dock tab, floating,
   phone, Picture-in-Picture; the room (`MusicShell.tsx`) is the same component
   full-window with a link home.
 - It is already good as an instrument: scratching, coasting stop, pitch fader,
   33/45, filters, reverb, dust, needle drop, crossfade, queue. Keep all of it.
-- **The record is a grey smudge.** Its rings are the track's loudness, 240
-  slices of it. Mastered music hardly varies: the middle 80% of *Eden* sits
-  between 0.69 and 0.92 of its peak, so every ring gets nearly the same grey, on
-  lines under a pixel wide.
 - **Audio is encoded twice.** `sync:music` downloads SoundCloud's compressed
-  copy, then makes an MP3 of about 5 MB from it. Fine for sketches, not for a
-  release.
-- Four track notes in `content/Music/` (Aokigahara, CamsChords, hello, Reloading)
-  and the homepage's "Hello!" name tracks the library doesn't have, so their play
-  links lead nowhere (`npm test` lists them).
+  copy, then makes an MP3 of about 5 MB from it. Fine for sketches; a release
+  should use `--add` with the master (`docs/music-workflow.md`).
 
 ## Identity
 
@@ -56,37 +50,29 @@ self-host, Latin subset only, loaded only by the room and the open player.
 **In the garden's dock the player stays a guest:** the garden's fonts and accent,
 with the brand on the record itself. The full identity belongs to the room.
 
-## The record
+## The record (built 2026-12-25)
 
-A working study of all four, drawn from a real track, exists as a private page
-(link given to Leon). In order of preference:
+Chosen in Settings (`\`, "Record"), with `record score|pressing|disc` in the
+prompt, or under the record on `music.subsurfaces.net`. Code: `record.ts` (geometry
+and drawing), `src/lib/grooves.ts` (reading the audio), `MusicPlayer.module.scss`
+(the light).
 
-**Score** (default for anything with a steady tempo). The song is wound into a
-spiral in which one turn is a whole number of bars, so drums line up. Kicks and
-snares become spokes, a break becomes a repeating pattern, and a drop-out is a dark
-band you can see coming. The low end is drawn in the release's colour, hats and
-snares in bone. It answers the same wish as the current rings (the record shows
-the song) with something that can be read.
+- **Score** (default), in bone on black. One turn is four bars, so kicks and
+  snares become spokes and a drop-out is a dark band you can see coming. The disc
+  turns in time with the track, so each spoke meets the needle on its beat, and a
+  seek or a scratch eases it back into step.
+- **Pressing**, in black. Fine grooves under a light that stays still, with darker
+  bands where the arrangement thins out.
+- **Disc**: the ringed mark on silver, a fixed rainbow, a red laser moving out from
+  the middle.
 
-- One bar per turn at 161 BPM is 40 rpm: jungle tempos sit between the two real
-  turntable speeds. Four bars per turn reads best at dock size, one bar at full
-  window. Whichever is chosen, the scratch must use the same figure for how far
-  a hand movement goes (`MusicPlayer.tsx` assumes 33⅓ today).
-- Drawn once per track to a canvas, then turned by CSS as now. The unplayed part
-  can sit at half brightness and light up behind the needle.
+The bands are read in the browser when the platter decodes a track, so nothing
+extra is stored: only `bpm` is in `music.json`. The hand still moves the record at
+33⅓ whichever face is showing; at four bars a turn a scratch would be three times
+too sensitive. The cover moved to the sleeve, because the label carries the mark.
 
-**Pressing** (fallback, needs no analysis). Coloured vinyl. What sells a record
-is that the light stays still while the disc turns: a fixed CSS conic gradient
-over a spinning layer, plus fine grooves and dark gaps where the arrangement
-thins out. Colour from the cover, or set per release.
-
-**Disc** (for releases). The brand sheet's CD: the mark in black on silver, the
-rainbow fixed. A CD reads from the centre outwards, so the needle is a small
-laser moving out and "tap to seek" runs the other way. Suits the PS2 and
-sample-CD side of the project better than vinyl does.
-
-A track's face is chosen by its release, then by whether it has a tempo. A
-`face` command in the prompt and a long press on the label override it.
+Later: colour per release for Score and Pressing, and the played part brighter
+than what is still to come.
 
 ## The player
 
@@ -115,11 +101,17 @@ A track's face is chosen by its release, then by whether it has a tempo. A
 
 ## music.subsurfaces.net
 
+**Decided:** the player comes first, then m0rvidd extras, and it is the general
+home for music things on the web, including ones that don't exist yet. So the
+player sits at `/` and never leaves; everything else is a page around it, and a new
+toy is one more entry on the shelf, declared like a room (`src/rooms`).
+
 | Address | What it is |
 |---|---|
-| `/` | The shelf: the latest release large, everything else as sleeves, the player along the bottom |
+| `/` | The player, large, with the shelf under it: releases, then sketches, then the workbench |
 | `/<track>` | One track: record, liner notes, tempo, key, year, SoundCloud link, "mentioned in" from the garden. `?t=92` starts there |
 | `/releases/<name>` | A release: sleeve front and back, both sides, credits, where to buy or stream |
+| `/bench` | The workbench: small music toys. First ones could be a break chopper fed by your own tracks, the Score as a printable poster of any track, and a tempo tapper |
 | `/room` | Full window, no chrome: the record or one of the garden's backgrounds, for a second screen |
 
 - The Worker already injects titles and `og:image` per route; extend it to these,
@@ -142,43 +134,34 @@ committed early.
 - On the day: nothing to deploy; the time passes and the page is there.
 - Audio from the master files, not from SoundCloud: Opus at about 160 kbps with an
   AAC copy for older Safari, plus an optional lossless download.
-- Check sample rights before distributors or paid downloads.
+- Distributors, samples, costs and dates: [releasing-music.md](releasing-music.md).
 
 ## The analysis
 
-A new step in `npm run sync:music` (local, ffmpeg plus a small script; the
-prototype did one track in a few seconds):
-
-| Field | Where | For |
-|---|---|---|
-| `bpm`, `firstBeat`, `key`, `lufs` | `music.json` | Score, loops, matching, even volume, filters |
-| `bars/<slug>.bin` | R2 | Low, mid and high energy, 64 steps a bar: about 35 KB before compression for a four-and-a-half-minute track |
-
-Tempo detection confuses 80 with 160, so the script prints what it found and a
-value typed into `music.json` by hand always wins. Tracks without a steady tempo
-get no `bpm` and use Pressing.
+Built: `bpm`, measured by `npm run music:tempo` and by each sync. A value typed by
+hand always wins. Still wanted, in the same step: `firstBeat` (loops and beat jumps
+need to know where the bar starts), `lufs` (even volume) and `key` (crate filters).
 
 ## Order of work
 
-1. **Faces.** Pressing, then the analysis, then Score. Dock only. The biggest
-   visible change for the least work.
+1. ~~**Faces.**~~ Done.
 2. **Player.** Arrangement scrubber, folded deck, even volume, copy a moment.
 3. **The room.** Identity, shelf, track pages, share cards.
-4. **Releases.** Tables, preview, timed page, Disc face, master-quality audio.
+4. **Releases.** Tables, preview, timed page, links to Bandcamp and the rest.
 5. **Extras.** Loops, beat jumps, mixed transitions, crate, `/room`.
 
 Each step ships on its own. If a date is set for the EP, do 1, 3 and 4 first.
 
-## Open questions
+## Decided, and still open
 
-1. Which face should be the default, and should listeners be able to change it?
-   *Suggested: Score, and yes.*
-2. Should the room be all m0rvidd, or m0rvidd inside subsurfaces?
-   *Suggested: all m0rvidd, with a small link home.*
-3. Are the 40 existing tracks a back catalogue on the same shelf as releases, or
-   kept apart as sketches? *Suggested: apart, under "Sketches".*
-4. Will the EP be sold (Bandcamp, distributor) or free here first? This decides
-   whether the release page needs buy links, downloads or neither.
-5. Is there a date to work towards?
-6. For the four tracks with dead play links: put them back on SoundCloud,
-   or remove the notes?
+Decided 2026-12-25: Score by default and listeners can change it; the room is
+player first and a home for music things; the EP goes to SoundCloud and Bandcamp,
+then to the streaming services through SoundCloud.
+
+Open:
+
+1. Do the 44 existing tracks sit on the same shelf as releases, or apart as
+   sketches? *Suggested: apart.*
+2. Is there a date? If so, steps 3 and 4 come before 2.
+3. Will Bandcamp charge a fixed price or let people pay what they want?
+   *Suggested: a minimum price, with the whole thing free to stream here.*

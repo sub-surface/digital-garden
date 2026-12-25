@@ -19,7 +19,8 @@ and gotchas are in [`../CLAUDE.md`](../CLAUDE.md); the one list of outstanding w
 | [os.md](os.md) | SUBSURFACES 95 desktop, window manager, programs, terminal, persistence contracts. |
 | [apparatus.md](apparatus.md) | The generative plate composer: layers, registries, determinism, how to extend. |
 | [music-workflow.md](music-workflow.md) | SoundCloud to R2 to `public/music.json`, and how the site plays it. |
-| [music-overhaul.md](music-overhaul.md) | Proposal: the m0rvidd player and music room. Not built. |
+| [music-overhaul.md](music-overhaul.md) | The m0rvidd player and music room: the record's faces are built, the rest is a plan. |
+| [releasing-music.md](releasing-music.md) | Putting a record on SoundCloud, Bandcamp and the streaming services: samples, costs, timetable. |
 
 ## Records
 

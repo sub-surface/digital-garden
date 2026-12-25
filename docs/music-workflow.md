@@ -104,44 +104,24 @@ npx wrangler r2 object delete "subsurfaces-music/covers/eden.png" --remote
 
 ---
 
-## Manual fallback (tracks not on SoundCloud)
+## Tracks not on SoundCloud
 
-If a track isn't on SoundCloud (e.g. a one-off bounce from Ableton/FL), convert
-and upload it by hand, then add an entry to `public/music.json`.
-
-**Convert + compress a WAV/large MP3 to a ~5 MB web MP3** (replace `300` with the
-track length in seconds to hit ~5 MB; or just use `-b:a 128k`):
+From a file on this machine (a WAV bounce, a master, an old MP3):
 
 ```bash
-# size-targeted: ≈5 MB for a 300s track → ~128k
-ffmpeg -i input.wav -c:a libmp3lame -b:a 128k -id3v2_version 3 \
-  -metadata title="Track Name" -metadata artist="m0rvidd" output.mp3
+npm run sync:music -- --add=track.wav --title="Track Name" --cover=sleeve.png --year=2026
 ```
 
-**Embed a cover** (optional):
+It converts, uploads, measures the tempo and adds the entry to the end of
+`public/music.json`. Later syncs leave it alone. Add `--dry-run` to try it first.
+Prefer this for releases: SoundCloud hands back a compressed copy.
 
-```bash
-ffmpeg -i output.mp3 -i cover.png -map 0:a -map 1 -c:a copy -c:v copy \
-  -id3v2_version 3 -metadata:s:v title="Album cover" tagged.mp3
-```
+## Tempo
 
-**Upload to R2 and add to the manifest:**
-
-```bash
-npx wrangler r2 object put "subsurfaces-music/audio/track-name.mp3" --file output.mp3 --remote
-npx wrangler r2 object put "subsurfaces-music/covers/track-name.png" --file cover.png --remote
-```
-
-```jsonc
-// public/music.json: append an object (sync:music also writes scId, scUrl, year, duration)
-{
-  "title": "Track Name",
-  "artist": "m0rvidd",
-  "audio": "https://pub-xxxx.r2.dev/audio/track-name.mp3",
-  "cover": "https://pub-xxxx.r2.dev/covers/track-name.png",
-  "slug": "music/track-name"
-}
-```
+The record's Score face winds four bars to a turn, so each track carries a `bpm`.
+New tracks are measured as they sync; `npm run music:tempo` does any without one.
+**If a figure is wrong, type the right one in `public/music.json`**: it is never
+overwritten. `null` means no steady tempo, and the record turns every six seconds.
 
 ---
 

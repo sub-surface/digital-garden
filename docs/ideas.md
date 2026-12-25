@@ -193,6 +193,12 @@ ready the material is.
 
 ## Done
 
+- The record, redrawn (2026-12-25): *Score* winds the song four bars to a turn
+  and spins in time, so the drums are spokes that pass the needle on the beat;
+  *Pressing* is black vinyl under a still light; *Disc* is a CD. Settings
+  "Record" or `record` in the prompt. Four lost tracks are back in the library.
+- Photos lose their location, date and camera on the way in, at the writing
+  desk and as avatars (2026-12-25; `src/lib/image-privacy.ts`).
 - Links to a moment in a track (2026-12-23): `[the drop](music:Eden@1:32)`
   in a note starts there; `play eden@1:32` and `moment` (copies the link for
   where the needle is) in the prompt. A link to a track that isn't in the
