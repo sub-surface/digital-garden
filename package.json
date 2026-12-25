@@ -14,6 +14,7 @@
     "test:ui": "vitest run --config vitest.config.ts",
     "check": "npm test && npm run lint && npm run typecheck:worker && npm run build",
     "preview": "vite preview",
+    "music:tempo": "tsx scripts/music-tempo.ts",
     "sync:music": "tsx scripts/sync-music.ts",
     "daily": "tsx scripts/new-daily.ts",
     "desk": "tsx scripts/desk.ts",

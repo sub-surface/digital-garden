@@ -20,12 +20,17 @@
  *   --dry-run    do everything except upload to R2 and write music.json
  *   --limit=N    only process the first N new tracks (handy for testing)
  *   --no-upload  transcode locally but skip R2 (artifacts kept in tmp dir)
+ *   --add=<file> --title=<title> [--cover=<image>] [--year=<yyyy>]
+ *                add one track from a file (a master, say) instead of
+ *                SoundCloud. Later syncs keep it, after the SoundCloud tracks.
  */
 
 import * as fs from "fs"
 import * as path from "path"
 import { fileURLToPath } from "url"
 import { execFileSync, execSync } from "child_process"
+import { tempoOf } from "./music-tempo"
+import type { Track } from "../src/types/content"
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.resolve(__dirname, "..")
@@ -53,10 +58,8 @@ const args = process.argv.slice(2)
 const FORCE = args.includes("--force")
 const DRY_RUN = args.includes("--dry-run")
 const NO_UPLOAD = args.includes("--no-upload") || DRY_RUN
-const LIMIT = (() => {
-  const a = args.find((x) => x.startsWith("--limit="))
-  return a ? parseInt(a.split("=")[1], 10) : Infinity
-})()
+const option = (name: string) => args.find((x) => x.startsWith(`--${name}=`))?.slice(name.length + 3)
+const LIMIT = parseInt(option("limit") ?? "", 10) || Infinity
 
 // Resolve tool paths: prefer PATH, fall back to the winget Links dir.
 const WINGET_LINKS = path.join(
@@ -73,18 +76,7 @@ function tool(name: string): string {
 }
 const YTDLP = tool("yt-dlp")
 const FFMPEG = tool("ffmpeg")
-
-interface Track {
-  title: string
-  artist: string
-  audio: string // public URL (R2)
-  cover: string // public URL (R2) or external
-  slug: string // music/<slugified-title>, kept for music: links + note matching
-  scId: string // SoundCloud track id — the dedupe key
-  scUrl: string // SoundCloud permalink
-  year?: number
-  duration?: number
-}
+const FFPROBE = tool("ffprobe")
 
 /** Bitrate (kbps) so an mp3 of `durationSec` lands near TARGET_MB, clamped. */
 function targetBitrate(durationSec?: number): number {
@@ -145,6 +137,17 @@ function listSoundCloud(): ScEntry[] {
     .filter((e) => e.id && e.url)
 }
 
+function transcode(from: string, to: string, duration?: number) {
+  run(FFMPEG, [
+    "-y", "-i", from,
+    "-map", "0:a", "-map", "0:v?",
+    "-c:a", "libmp3lame", "-b:a", `${targetBitrate(duration)}k`,
+    "-c:v", "copy", "-id3v2_version", "3",
+    "-metadata:s:v", "title=Album cover", "-metadata:s:v", "comment=Cover (front)",
+    to,
+  ])
+}
+
 function downloadAndTranscode(entry: ScEntry): {
   mp3: string
   cover: string | null
@@ -193,29 +196,7 @@ function downloadAndTranscode(entry: ScEntry): {
   }
 
   // 3. Transcode at a size-targeted bitrate, preserving embedded cover
-  const kbps = targetBitrate(duration)
-  run(FFMPEG, [
-    "-y",
-    "-i",
-    rawMp3,
-    "-map",
-    "0:a",
-    "-map",
-    "0:v?",
-    "-c:a",
-    "libmp3lame",
-    "-b:a",
-    `${kbps}k`,
-    "-c:v",
-    "copy",
-    "-id3v2_version",
-    "3",
-    "-metadata:s:v",
-    "title=Album cover",
-    "-metadata:s:v",
-    "comment=Cover (front)",
-    webMp3,
-  ])
+  transcode(rawMp3, webMp3, duration)
 
   // 4. Extract standalone cover (if the mp3 has embedded art)
   let cover: string | null = null
@@ -242,13 +223,39 @@ function uploadToR2(localPath: string, key: string): string {
   return `${R2_PUBLIC_BASE}/${key}`
 }
 
+/** `--add`: one track from a file on this machine. */
+async function addLocal(file: string) {
+  const title = option("title")
+  if (!title) throw new Error("--add needs --title=<title>")
+  const tracks = loadManifest()
+  const key = slugify(title)
+  if (tracks.some((t) => t.slug === `music/${key}`)) throw new Error(`“${title}” is already in music.json`)
+  fs.mkdirSync(TMP_DIR, { recursive: true })
+  const mp3 = path.join(TMP_DIR, `${key}.web.mp3`)
+  const duration = Math.round(Number(run(FFPROBE, ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", file]))) || undefined
+  transcode(file, mp3, duration)
+  let cover = ""
+  if (option("cover")) {
+    const png = path.join(TMP_DIR, `${key}.cover.png`)
+    run(FFMPEG, ["-y", "-v", "error", "-i", option("cover")!, "-map_metadata", "-1", png])
+    cover = uploadToR2(png, `covers/${key}.png`)
+  }
+  const year = Number(option("year")) || undefined
+  const track: Track = { title, artist: ARTIST_DEFAULT, audio: uploadToR2(mp3, `audio/${key}.mp3`), cover, slug: `music/${key}`, year, duration, bpm: await tempoOf(mp3, FFMPEG) }
+  if (!DRY_RUN) fs.writeFileSync(MANIFEST, JSON.stringify([...tracks, track], null, 2))
+  console.log(`✓ ${title}: ${(fs.statSync(mp3).size / 1024 / 1024).toFixed(2)} MB, ${track.bpm ?? "no steady"} bpm`)
+}
+
 async function main() {
+  if (option("add")) return addLocal(option("add")!)
   console.log("=== sync:music ===")
   if (DRY_RUN) console.log("(dry-run: no R2 upload, no manifest write)")
   fs.mkdirSync(TMP_DIR, { recursive: true })
 
   const existing = loadManifest()
-  const bySc = new Map(existing.map((t) => [t.scId, t]))
+  // Tracks added from a file (`--add`) have no SoundCloud id: they stay as they are.
+  const local = existing.filter((t) => !t.scId)
+  const bySc = new Map(existing.filter((t) => t.scId).map((t) => [t.scId, t]))
 
   const sc = listSoundCloud()
   console.log(`→ ${sc.length} tracks on SoundCloud, ${existing.length} already in manifest`)
@@ -289,6 +296,8 @@ async function main() {
         scUrl: entry.url,
         year: meta.year,
         duration: meta.duration,
+        // A figure corrected by hand outlives a --force.
+        bpm: bySc.get(entry.id)?.bpm ?? (await tempoOf(mp3, FFMPEG)),
       })
       ok++
       const mb = (fs.statSync(mp3).size / 1024 / 1024).toFixed(2)
@@ -304,8 +313,8 @@ async function main() {
     const ordered = sc
       .map((e) => result.get(e.id))
       .filter((t): t is Track => Boolean(t))
-    fs.writeFileSync(MANIFEST, JSON.stringify(ordered, null, 2))
-    console.log(`\n→ Wrote ${MANIFEST} (${ordered.length} tracks)`)
+    fs.writeFileSync(MANIFEST, JSON.stringify([...ordered, ...local], null, 2))
+    console.log(`\n→ Wrote ${MANIFEST} (${ordered.length + local.length} tracks)`)
   }
 
   console.log(`\n=== done: ${ok} ok, ${failed} failed ===`)

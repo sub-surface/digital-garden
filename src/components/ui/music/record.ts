@@ -1,25 +1,43 @@
+import type { Grooves } from "@/lib/grooves"
+import type { RecordFace } from "@/store"
+
 /**
- * The record as an object: where the grooves are, where the tone arm sits,
- * what the grooves look like for this track, what colour its label is.
+ * The record as an object: its three faces, where the music runs on each, where
+ * the tone arm sits, what colour the label is.
  *
- * Geometry is in units of the record's radius (1 = the rim). The label covers
- * the middle 54% of the disc (MusicPlayer.module.scss `.label`), so music runs
- * from the lead-in near the rim to the run-out just outside the label.
+ *  - score: the song wound so one turn is four bars. Drums line up as spokes,
+ *    and since the disc turns in time, each spoke meets the needle on its beat.
+ *  - pressing: black vinyl under a light that stays still.
+ *  - disc: a CD, which plays from the middle outwards under a small laser.
+ *
+ * Geometry is in units of the record's radius (1 = the rim).
  */
 
-export const GROOVE_OUT = 0.95
-export const GROOVE_IN = 0.6
-export const LABEL_R = 0.54
+export const FACES: Record<RecordFace, { label: number; start: number; end: number }> = {
+  score: { label: 0.36, start: 0.95, end: 0.4 },
+  pressing: { label: 0.39, start: 0.95, end: 0.44 },
+  disc: { label: 0.22, start: 0.26, end: 0.95 },
+}
 
 /** Progress through the side (0..1) → radius on the record. */
-export function grooveRadius(progress: number): number {
-  return GROOVE_OUT - Math.min(1, Math.max(0, progress)) * (GROOVE_OUT - GROOVE_IN)
+export function grooveRadius(progress: number, face: RecordFace): number {
+  const { start, end } = FACES[face]
+  return start + Math.min(1, Math.max(0, progress)) * (end - start)
 }
 
 /** Radius where the hand touched → progress through the side, or null off the grooves. */
-export function progressAt(radius: number): number | null {
-  if (radius < LABEL_R || radius > 1) return null
-  return Math.min(1, Math.max(0, (GROOVE_OUT - radius) / (GROOVE_OUT - GROOVE_IN)))
+export function progressAt(radius: number, face: RecordFace): number | null {
+  const { label, start, end } = FACES[face]
+  if (radius < label || radius > 1) return null
+  return Math.min(1, Math.max(0, (radius - start) / (end - start)))
+}
+
+const BARS_PER_TURN = 4
+
+/** Seconds the disc takes to go round: four bars on the score, 33⅓ rpm-ish otherwise. */
+export function turnSeconds(face: RecordFace, bpm?: number | null): number {
+  if (face !== "score") return 4
+  return bpm ? (BARS_PER_TURN * 4 * 60) / bpm : 6
 }
 
 // --- The tone arm, in the face's 0..100 viewBox (the record is centred at 50,50
@@ -38,92 +56,75 @@ export function armAngle(radius: number): number {
   return ((Math.atan2(dy, dx) - phi) * 180) / Math.PI
 }
 
-/**
- * Draw this track's grooves: one ring per slice of the song, from the lead-in
- * at the rim to the run-out by the label. Loud passages press dense, bright
- * grooves; quiet ones leave the pale bands you can see on a real record
- * between tracks. Drawn once per track (the disc spins as a whole layer).
- */
-export function drawGrooves(canvas: HTMLCanvasElement, envelope: Float32Array): void {
+/** Where the stylus sits, as an angle round the disc (0 = three o'clock, clockwise). */
+function stylusAngle(radius: number): number {
+  const { px, py, length, cx, cy } = ARM
+  const a = (armAngle(radius) * Math.PI) / 180
+  return Math.atan2(py + length * Math.sin(a) - cy, px + length * Math.cos(a) - cx)
+}
+
+/** Draw a face for this track. Once per track and size: the disc turns as a whole layer. */
+export function drawFace(canvas: HTMLCanvasElement, face: RecordFace, grooves: Grooves, turn: number): void {
   const size = canvas.clientWidth
   if (!size) return
-  const dpr = Math.min(2, window.devicePixelRatio || 1)
+  const dpr = Math.min(2, (canvas.ownerDocument.defaultView ?? window).devicePixelRatio || 1)
   canvas.width = canvas.height = Math.round(size * dpr)
   const ctx = canvas.getContext("2d")
   if (!ctx) return
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-  ctx.clearRect(0, 0, size, size)
-  const c = size / 2
-  const rings = Math.max(40, Math.round(size * 0.45))
-  // lead-in and run-out: a few fine, even, unmodulated grooves
-  const fine = (r: number, a: number) => {
-    ctx.strokeStyle = `rgba(255,255,255,${a})`
-    ctx.lineWidth = 0.5
-    ctx.beginPath()
-    ctx.arc(c, c, r * c, 0, Math.PI * 2)
-    ctx.stroke()
-  }
-  for (let r = 0.985; r > GROOVE_OUT; r -= 0.012) fine(r, 0.05)
-  for (let r = GROOVE_IN - 0.012; r > LABEL_R + 0.02; r -= 0.02) fine(r, 0.035)
-  const n = envelope.length
-  for (let i = 0; i < rings; i++) {
-    const p = i / (rings - 1)
-    const v = envelope[Math.min(n - 1, Math.floor(p * n))]
-    const r = grooveRadius(p) * c
-    ctx.strokeStyle = `rgba(255,255,255,${0.012 + v * 0.085})`
-    ctx.lineWidth = 0.4 + v * 0.5
-    ctx.beginPath()
-    ctx.arc(c, c, r, 0, Math.PI * 2)
-    ctx.stroke()
-  }
+  const R = canvas.width / 2
+  ctx.translate(R, R)
+  if (face === "score") drawScore(ctx, R, grooves, turn)
+  else if (face === "pressing") drawPressing(ctx, R, grooves)
 }
 
-const inkCache = new Map<string, string>()
+const STEPS = 256 // per turn: sixteen to the beat
 
-/**
- * The label's printed colour, picked from the cover: the most saturated
- * mid-tone among a 24×24 sample (dark and washed-out pixels don't count), so a
- * mostly-black cover with one red stripe gets a red label. Covers are served
- * same-origin (/api/music/covers), so the canvas isn't tainted.
- */
-export function labelInk(url: string): Promise<string | null> {
-  const hit = inkCache.get(url)
-  if (hit) return Promise.resolve(hit)
-  return new Promise((resolve) => {
-    const img = new Image()
-    img.crossOrigin = "anonymous"
-    img.decoding = "async"
-    img.onerror = () => resolve(null)
-    img.onload = () => {
-      try {
-        const S = 24
-        const canvas = document.createElement("canvas")
-        canvas.width = canvas.height = S
-        const ctx = canvas.getContext("2d", { willReadFrequently: true })
-        if (!ctx) return resolve(null)
-        ctx.drawImage(img, 0, 0, S, S)
-        const px = ctx.getImageData(0, 0, S, S).data
-        let best = -1, br = 0, bg = 0, bb = 0
-        let ar = 0, ag = 0, ab = 0
-        for (let i = 0; i < px.length; i += 4) {
-          const r = px[i], g = px[i + 1], b = px[i + 2]
-          ar += r; ag += g; ab += b
-          const max = Math.max(r, g, b), min = Math.min(r, g, b)
-          const light = (max + min) / 510
-          const sat = max === min ? 0 : (max - min) / (255 - Math.abs(max + min - 255))
-          const score = sat * (1 - Math.abs(light - 0.5) * 1.6)
-          if (score > best) { best = score; br = r; bg = g; bb = b }
-        }
-        const count = px.length / 4
-        const ink = best > 0.18
-          ? `rgb(${br}, ${bg}, ${bb})`
-          : `rgb(${Math.round(ar / count)}, ${Math.round(ag / count)}, ${Math.round(ab / count)})`
-        inkCache.set(url, ink)
-        resolve(ink)
-      } catch {
-        resolve(null)
-      }
-    }
-    img.src = url
-  })
+function drawScore(ctx: CanvasRenderingContext2D, R: number, g: Grooves, turn: number): void {
+  const { start, end } = FACES.score
+  const seconds = g.low.length * g.step
+  const steps = Math.floor((seconds / turn) * STEPS)
+  if (steps < 1) return
+  const span = turn / STEPS
+  const arc = ((Math.PI * 2) / STEPS) * 1.04
+  ctx.strokeStyle = "#e9e6df"
+  ctx.lineWidth = Math.max(0.6, (((start - end) * R) / (steps / STEPS)) * 0.82)
+  for (let i = 0; i < steps; i++) {
+    const from = Math.floor((i * span) / g.step)
+    const to = Math.max(from + 1, Math.floor(((i + 1) * span) / g.step))
+    let low = 0, mid = 0, high = 0
+    for (let k = from; k < to; k++) { low += g.low[k]; mid += g.mid[k]; high += g.high[k] }
+    const n = (to - from) * 255
+    const ink = Math.min(1, (low / n) ** 1.6 * 0.95 + (high / n) ** 1.3 * 0.8 + (mid / n) * 0.12)
+    if (ink < 0.04) continue
+    const radius = grooveRadius(i / steps, "score")
+    // The disc turns clockwise, so later music lies anticlockwise of the needle.
+    const at = stylusAngle(radius) - (i / STEPS) * Math.PI * 2
+    ctx.globalAlpha = ink
+    ctx.beginPath()
+    ctx.arc(0, 0, radius * R, at - arc, at)
+    ctx.stroke()
+  }
+  ctx.globalAlpha = 1
+}
+
+function drawPressing(ctx: CanvasRenderingContext2D, R: number, g: Grooves): void {
+  const ring = (radius: number, colour: string, width: number) => {
+    ctx.strokeStyle = colour
+    ctx.lineWidth = width
+    ctx.beginPath()
+    ctx.arc(0, 0, radius * R, 0, Math.PI * 2)
+    ctx.stroke()
+  }
+  const rings = Math.max(60, Math.round(R * 0.62))
+  const bins = g.loud.length
+  for (let i = 0; i < rings; i++) {
+    const p = i / (rings - 1)
+    const at = Math.min(bins - 1, Math.floor(p * bins))
+    let sum = 0, n = 0
+    for (let k = Math.max(0, at - 2); k <= Math.min(bins - 1, at + 2); k++) { sum += g.loud[k]; n++ }
+    const grain = Math.abs(Math.sin(i * 12.9898) * 43758.5453) % 1
+    // A dark band where the arrangement thins out, as on a real record.
+    ring(grooveRadius(p, "pressing"), `rgba(0,0,0,${0.12 + grain * 0.16 + (sum / n < 0.5 ? 0.3 : 0)})`, R * 0.0042)
+  }
+  for (const r of [0.972, 0.43, 0.415]) ring(r, "rgba(255,255,255,0.14)", R * 0.003)
 }

@@ -11,6 +11,9 @@ import { publishMedia } from "./images"
 import { sizedImage, sizedUrl } from "../src/lib/images"
 import { parseMarkdown } from "../src/lib/markdown"
 import { pipelineHost, setPipelineHost } from "../src/lib/pipeline-host"
+import { stripImageMetadata } from "../src/lib/image-privacy"
+import { readGrooves, readTempo } from "../src/lib/grooves"
+import { FACES, grooveRadius, progressAt, turnSeconds } from "../src/components/ui/music/record"
 import { findTrack, formatMoment, parseMusicHref, splitMoment } from "../src/lib/musicLink"
 
 // --- Addresses
@@ -18,6 +21,69 @@ assert.equal(sizedUrl("/content/Media/Eating Plus, 2.jpg", 640), "/content/Media
 assert.equal(sizedUrl("/content/Media/Eating%20Plus.jpg", 640), "/content/Media/_sized/Eating%20Plus.jpg.640.webp")
 for (const src of ["https://example.org/a.jpg", "/content/Media/a.gif", "/og/a.jpg"]) assert.deepEqual(sizedImage(src, "1px"), { src })
 assert.match(sizedImage("/content/Media/a.jpg", "1px", 1600).srcSet!, /1280w, \S+\.1920\.webp 1600w$/, "the widest copy names its real width")
+
+// --- What a camera wrote comes out of an upload; the picture itself isn't touched
+async function privacy() {
+  const noise = sharp({ create: { width: 60, height: 40, channels: 3, background: "#345", noise: { type: "gaussian", mean: 128, sigma: 40 } } })
+  const base = await noise.png().toBuffer()
+  const gps = { IFD0: { Make: "Phone", Copyright: "Someone" }, IFD3: { GPSLatitudeRef: "N", GPSLatitude: "51/1 30/1 0/1" } }
+  const marks = ["Phone", "Someone", "GPS", "http://ns.adobe.com", "rdf"]
+  const located = () => sharp(base).withExif(gps).withXmp('<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF/></x:xmpmeta>')
+  const files = {
+    "image/jpeg": await located().withMetadata({ orientation: 6 }).withExif({ ...gps, IFD0: { ...gps.IFD0, Orientation: "6" } }).jpeg({ progressive: true }).toBuffer(),
+    "image/png": await located().png().toBuffer(),
+    "image/webp": await located().webp().toBuffer(),
+  }
+  for (const [mime, file] of Object.entries(files)) {
+    assert.ok((await sharp(file).metadata()).exif, `${mime}: the fixture has metadata to lose`)
+    // A phone appends a second picture, with a location of its own, after the first.
+    const clean = Buffer.from(stripImageMetadata(mime === "image/jpeg" ? Buffer.concat([file, file]) : file, mime)!)
+    const meta = await sharp(clean).metadata()
+    assert.equal(meta.xmp, undefined, `${mime}: XMP is gone`)
+    for (const m of marks) assert.ok(!clean.includes(m), `${mime}: no “${m}” left`)
+    assert.ok((await sharp(clean).raw().toBuffer()).equals(await sharp(file).raw().toBuffer()), `${mime}: same pixels`)
+    if (mime === "image/jpeg") assert.equal(meta.orientation, 6, "still the right way up")
+    else assert.equal(meta.exif, undefined, `${mime}: no EXIF`)
+    assert.equal(stripImageMetadata(file.subarray(0, 90), mime), null, `${mime}: a file that can't be read is refused`)
+  }
+  assert.equal(stripImageMetadata(await located().avif().toBuffer(), "image/avif"), null, "an AVIF with a location is refused")
+  assert.ok(stripImageMetadata(await sharp(base).avif().toBuffer(), "image/avif"), "a plain one is fine")
+}
+
+// --- The record: tempo, grooves, and where a hand lands on each face
+async function record() {
+  const rate = 11025
+  /** A kick on each beat, hats between them, and a bar's rest now and then. */
+  const drums = (bpm: number, secs: number) => {
+    const x = new Float32Array(rate * secs)
+    for (let k = 0, at = 0; (at = Math.round((k * 30 * rate) / bpm)) < x.length - 2000; k++) {
+      if (k % 128 > 119) continue
+      for (let i = 0; i < 1200; i++) x[at + i] += k % 2 ? (Math.sin(i * i) * 0.3) * Math.exp(-i / 90) : Math.sin(i * 0.035) * Math.exp(-i / 400)
+    }
+    return x
+  }
+  for (const bpm of [161, 110]) assert.equal((await readTempo(drums(bpm, 90), rate)).bpm, bpm, `hears ${bpm} bpm`)
+  const loose = new Float32Array(rate * 60)
+  for (let at = 0, seed = 7; at < loose.length - 1200; at += 1500 + (seed = (seed * 16807) % 2147483647) % 9000) {
+    for (let i = 0; i < 1000; i++) loose[at + i] += Math.sin(i * 0.035) * Math.exp(-i / 300)
+  }
+  assert.equal((await readTempo(loose, rate)).bpm, null, "hits at no particular time have no tempo")
+
+  const g = await readGrooves(drums(120, 20), rate)
+  assert.ok(Math.abs(g.low.length * g.step - 20) < 0.05, "the slices cover the track")
+  const at = (band: Uint8Array, sec: number) => band[Math.floor(sec / g.step) + 1]
+  assert.ok(at(g.low, 4) > 150 && at(g.low, 4.45) < 40, "the kick is in the low band, on the beat")
+
+  assert.equal(turnSeconds("score", 160), 6, "four bars to a turn")
+  for (const face of ["score", "pressing", "disc"] as const) {
+    for (const p of [0, 0.3, 1]) assert.ok(Math.abs(progressAt(grooveRadius(p, face), face)! - p) < 1e-9, `${face}: the needle lands where it was dropped`)
+    assert.equal(progressAt(FACES[face].label - 0.01, face), null, `${face}: the label isn't music`)
+  }
+  assert.ok(grooveRadius(0, "disc") < grooveRadius(1, "disc"), "a disc plays outwards")
+}
+
+await privacy()
+await record()
 
 // --- Publishing: a sideways 3000×2000 photograph, a small one, a GIF, one held back
 const dir = mkdtempSync(join(tmpdir(), "garden-images-"))

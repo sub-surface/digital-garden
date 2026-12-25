@@ -21,9 +21,26 @@
 .footer {
   font-family: var(--font-code);
   font-size: 0.7rem;
-  opacity: 0.45;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.25rem 1.5rem;
+  color: var(--color-text-muted);
+
+  button {
+    padding: 0.4rem;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+
+    &:hover, &[aria-checked="true"] { color: var(--color-text); }
+    &[aria-checked="true"] { text-decoration: underline; text-underline-offset: 4px; }
+  }
 
   a {
+    padding: 0.4rem;
     color: inherit;
     text-decoration: none;
     &:hover { text-decoration: underline; }

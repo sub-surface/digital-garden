@@ -6,7 +6,10 @@ import { usePopoutPlayer } from "./usePopoutPlayer"
 import { usePhoneViewport } from "@/hooks/usePhoneViewport"
 import { Sleeve } from "./Sleeve"
 import { engage, groovesFor, onGrooves, prewarmScratch, trackKey, type Platter } from "@/lib/scratchEngine"
-import { ARM, LABEL_R, armAngle, drawGrooves, grooveRadius, labelInk, progressAt } from "./record"
+import { ARM, FACES, armAngle, drawFace, grooveRadius, progressAt, turnSeconds } from "./record"
+import type { Grooves } from "@/lib/grooves"
+import markBare from "./brand/mark-bare.svg"
+import markRing from "./brand/mark-primary.svg"
 import { playNeedleDrop } from "./vinylSounds"
 import { DeckStrip } from "./DeckStrip"
 import { roomUrl } from "@/rooms"
@@ -65,41 +68,35 @@ export function MusicPlayer({ standalone = false }: { standalone?: boolean }) {
   const playingRef = useRef(isPlaying)
   playingRef.current = isPlaying
 
-  // The label's ink, picked from the cover.
-  const [ink, setInk] = useState<string | null>(null)
-  useEffect(() => {
-    const cover = currentTrack?.cover
-    if (!cover || !isExpanded) return
-    let live = true
-    void labelInk(cover).then((c) => { if (live) setInk(c) })
-    return () => { live = false }
-  }, [currentTrack?.cover, isExpanded])
+  const face = useStore((s) => s.recordFace)
+  const turn = turnSeconds(face, currentTrack?.bpm)
 
-  // The grooves, drawn from the track's loudness once the platter has decoded
-  // it (prewarm, below). The canvas can remount (dock ↔ float ↔ pop-out), so
-  // it's a callback ref with its own ResizeObserver.
+  // The grooves, read from the track once the platter has decoded it (prewarm,
+  // below) and drawn for the chosen face. The canvas can remount (dock ↔ float
+  // ↔ pop-out), so it's a callback ref with its own ResizeObserver; a dock being
+  // dragged wider stretches the drawing and redraws it once it stops.
   const audioKey = currentTrack?.audio ? trackKey(currentTrack.audio) : ""
-  const [envelope, setEnvelope] = useState<Float32Array | undefined>(undefined)
+  const [grooves, setGrooves] = useState<Grooves | undefined>(undefined)
   useEffect(() => {
     if (!audioKey) return
-    setEnvelope(groovesFor(audioKey))
-    return onGrooves((key) => { if (key === audioKey) setEnvelope(groovesFor(key)) })
+    setGrooves(groovesFor(audioKey))
+    return onGrooves((key) => { if (key === audioKey) setGrooves(groovesFor(key)) })
   }, [audioKey])
-  const envelopeRef = useRef(envelope)
-  envelopeRef.current = envelope
-  const grooveObserver = useRef<ResizeObserver | null>(null)
   const [grooveCanvas, setGrooveCanvas] = useState<HTMLCanvasElement | null>(null)
   useEffect(() => {
-    if (!grooveCanvas || !envelope) return
-    drawGrooves(grooveCanvas, envelope)
-    grooveObserver.current?.disconnect()
+    if (!grooveCanvas || !grooves) return
+    drawFace(grooveCanvas, face, grooves, turn)
+    let width = grooveCanvas.clientWidth
+    let timer: ReturnType<typeof setTimeout>
     const observer = new ResizeObserver(() => {
-      if (envelopeRef.current) drawGrooves(grooveCanvas, envelopeRef.current)
+      if (grooveCanvas.clientWidth === width) return
+      width = grooveCanvas.clientWidth
+      clearTimeout(timer)
+      timer = setTimeout(() => drawFace(grooveCanvas, face, grooves, turn), 120)
     })
     observer.observe(grooveCanvas)
-    grooveObserver.current = observer
-    return () => observer.disconnect()
-  }, [grooveCanvas, envelope])
+    return () => { observer.disconnect(); clearTimeout(timer) }
+  }, [grooveCanvas, grooves, face, turn])
 
   // The pitch fader and 33/45 turn the platter faster or slower: retime the
   // CSS spin in place (updatePlaybackRate keeps its angle, so no jump).
@@ -112,6 +109,21 @@ export function MusicPlayer({ standalone = false }: { standalone?: boolean }) {
   const vinylRef = useRef<HTMLDivElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
   const [scratching, setScratching] = useState(false)
+
+  // The score turns in time with the music, so its spokes reach the needle on
+  // the beat. Checked on every tick of the clock: after a seek, a scratch or a
+  // new track the disc eases round to where it should be.
+  useEffect(() => {
+    const spin = discEl?.getAnimations()[0]
+    const audio = audioRef.current
+    if (face !== "score" || scratching || !spin || !audio || !vinylRef.current) return
+    const off = (Number(spin.currentTime ?? 0) / 1000 - audio.currentTime) / turn
+    const turns = off - Math.round(off)
+    if (Math.abs(turns) < 0.008) return
+    spin.currentTime = audio.currentTime * 1000
+    easeHome(vinylRef.current, turns)
+  }, [currentTime, isPlaying, scratching, face, turn, discEl, audioRef])
+
   const { popOut, pipWindow, isPopped, pipSupported } = usePopoutPlayer()
   const desktopCard = !isPhone && !isPopped && !standalone
   const docked = desktopCard && place === "dock"
@@ -298,6 +310,7 @@ export function MusicPlayer({ standalone = false }: { standalone?: boolean }) {
 
     const begin = (t: number) => {
       scratching = true
+      vinyl.getAnimations().forEach((a) => a.cancel())
       samples.push({ t, r: 0 })
       wasPlaying = playingRef.current
       const trackUrl = audio.currentSrc || audio.src
@@ -355,8 +368,9 @@ export function MusicPlayer({ standalone = false }: { standalone?: boolean }) {
       if (!scratching) {
         if (ev.type === "pointercancel") return
         const radius = Math.hypot(ev.clientX - cx, ev.clientY - cy) / (rect.width / 2)
-        if (radius < LABEL_R) return togglePlay()
-        const progress = progressAt(radius)
+        const face = useStore.getState().recordFace
+        if (radius < FACES[face].label) return togglePlay()
+        const progress = progressAt(radius, face)
         if (progress === null || !audio.duration) return
         if (effectsInput) playNeedleDrop(effectsInput)
         seek(progress * audio.duration)
@@ -366,22 +380,7 @@ export function MusicPlayer({ standalone = false }: { standalone?: boolean }) {
 
       cancelAnimationFrame(raf)
       setScratching(false)
-      // Ease the disc from its scratched angle back to rest instead of snapping:
-      // normalise into (−π, π] so it glides the short way, then hand rotation
-      // back to the CSS spin once the transition lands.
-      const resting = rotation - TWO_PI * Math.round(rotation / TWO_PI)
-      vinyl.style.transform = `rotate(${resting}rad)`
-      requestAnimationFrame(() => {
-        vinyl.style.transition = "transform 0.35s cubic-bezier(0.22, 1, 0.36, 1)"
-        vinyl.style.transform = "rotate(0rad)"
-      })
-      const clear = () => {
-        vinyl.style.transition = ""
-        vinyl.style.transform = ""
-        vinyl.removeEventListener("transitionend", clear)
-      }
-      vinyl.addEventListener("transitionend", clear)
-      setTimeout(clear, 450)   // safety if transitionend doesn't fire
+      easeHome(vinyl, 0)
       if (platter) void platter.release(audio, wasPlaying)
       else if (wasPlaying) audio.play().catch(() => { /* autoplay guard */ })
     }
@@ -447,6 +446,7 @@ export function MusicPlayer({ standalone = false }: { standalone?: boolean }) {
     if (currentTrack) url.searchParams.set("track", currentTrack.slug)
     url.searchParams.set("t", String(Math.floor(audioRef.current?.currentTime ?? 0)))
     if (isPlaying) url.searchParams.set("play", "1")
+    url.searchParams.set("face", face)
     const win = window.open(url.href, "subsurfaces-turntable", "popup,width=360,height=640")
     if (!win) return
     if (isPlaying) togglePlay()
@@ -462,7 +462,7 @@ export function MusicPlayer({ standalone = false }: { standalone?: boolean }) {
   // The tone arm: on the record while it plays (or under a hand), tracking
   // inward through the side; lifted back to its rest when paused.
   const onRecord = isPlaying || scratching
-  const armDeg = onRecord && duration ? armAngle(grooveRadius(currentTime / duration)) : ARM.rest
+  const armDeg = onRecord && duration ? armAngle(grooveRadius(currentTime / duration, face)) : ARM.rest
 
   const formatTime = (time: number) => {
     const mins = Math.floor(time / 60)
@@ -583,24 +583,37 @@ export function MusicPlayer({ standalone = false }: { standalone?: boolean }) {
       </div>
 
       <div className={styles.mainContent}>
-        {currentTrack?.cover && (
+        {currentTrack && (
           <div className={styles.coverWrap} data-flipped={flipped || undefined}>
-            <div className={styles.face}>
+            <div className={styles.face} data-face={face}>
             <canvas ref={canvasRef} width="320" height="320" className={styles.viz} />
             <div
               ref={vinylRef}
               className={`${styles.vinyl} ${isPlaying ? styles.spinning : ""} ${scratching ? styles.scratching : ""}`}
               onPointerDown={onRecordDown}
-              title="Drag to scratch · tap the grooves to drop the needle · tap the label to play or pause"
-              style={ink ? ({ "--label-ink": ink } as React.CSSProperties) : undefined}
+              title={`Drag to scratch · tap the grooves to drop the ${face === "disc" ? "laser" : "needle"} · tap the ${face === "disc" ? "middle" : "label"} to play or pause`}
             >
-              <div ref={setDiscEl} className={styles.disc} data-grooved={envelope ? "" : undefined}>
-                {envelope && <canvas ref={setGrooveCanvas} className={styles.grooves} aria-hidden="true" />}
-                <img src={currentTrack.cover} alt={currentTrack.title} className={styles.label} draggable={false} />
-                <span className={styles.spindle} />
+              <div ref={setDiscEl} className={styles.disc} style={{ animationDuration: `${turn}s` }}>
+                {face === "disc" ? (
+                  <>
+                    <img src={markRing} alt="" className={styles.print} draggable={false} />
+                    <span className={styles.hub} />
+                  </>
+                ) : (
+                  <>
+                    {grooves && <canvas key={face} ref={setGrooveCanvas} className={styles.grooves} aria-hidden="true" />}
+                    <span className={styles.label} style={{ width: `${FACES[face].label * 100}%` }}>
+                      <img src={markBare} alt="" draggable={false} />
+                    </span>
+                    <span className={styles.spindle} />
+                  </>
+                )}
               </div>
             </div>
-            <ToneArm deg={armDeg} />
+            <div className={styles.light} aria-hidden="true" />
+            {face === "disc"
+              ? <span className={styles.laser} data-on={onRecord || undefined} style={{ top: `${50 - 41 * grooveRadius(duration ? currentTime / duration : 0, face)}%` }} />
+              : <ToneArm deg={armDeg} />}
             </div>
             <div className={`${styles.face} ${styles.back}`} aria-hidden={!flipped}>
               {flipped && <Sleeve track={currentTrack} index={currentTrackIndex} count={tracks.length} />}
@@ -696,6 +709,21 @@ export function MusicPlayer({ standalone = false }: { standalone?: boolean }) {
   // Desktop: into the dock's turntable tab
   if (docked) return host ? createPortal(panel, host) : null
   return panel
+}
+
+/**
+ * Ease the disc back to rest from wherever a hand left it, plus `turns` more (how
+ * far the spin underneath has just been moved the other way), by the short way round.
+ */
+function easeHome(vinyl: HTMLElement, turns: number): void {
+  const now = new DOMMatrixReadOnly(getComputedStyle(vinyl).transform)
+  const from = turns + Math.atan2(now.b, now.a) / (Math.PI * 2)
+  vinyl.getAnimations().forEach((a) => a.cancel())
+  vinyl.style.transform = ""
+  vinyl.animate(
+    [{ transform: `rotate(${from - Math.round(from)}turn)` }, { transform: "rotate(0turn)" }],
+    { duration: 350, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
+  )
 }
 
 /**

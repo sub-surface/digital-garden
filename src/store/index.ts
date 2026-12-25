@@ -113,6 +113,14 @@ export type MusicView = "closed" | "bar" | "player"
 /** Where the desktop turntable sits: the dock's tab, or floating where it was dragged. */
 export type MusicPlace = "dock" | "float"
 
+export const RECORD_FACES = [
+  { value: "score", label: "Score", about: "The song itself: four bars to a turn, so the drums line up as spokes and pass the needle on the beat." },
+  { value: "pressing", label: "Pressing", about: "Black vinyl under a light that stays still. Dark bands are where the track thins out." },
+  { value: "disc", label: "Disc", about: "A CD. It plays from the middle outwards." },
+] as const
+export type RecordFace = (typeof RECORD_FACES)[number]["value"]
+export const isRecordFace = (v: unknown): v is RecordFace => RECORD_FACES.some((f) => f.value === v)
+
 export interface WeatherNow {
   code: number
   temperature: number | null
@@ -229,6 +237,9 @@ interface GardenStore {
   setMusicPlace: (place: MusicPlace) => void
   musicFloatPos: { x: number; y: number } | null
   setMusicFloatPos: (pos: { x: number; y: number }) => void
+  /** How the record looks (record.ts FACES). */
+  recordFace: RecordFace
+  setRecordFace: (face: RecordFace) => void
   /** The player is in its own Picture-in-Picture window (set by MusicPlayer). */
   isMusicPopped: boolean
   setIsMusicPopped: (popped: boolean) => void
@@ -311,7 +322,7 @@ const PERSISTED_KEYS = [
   "bgOpacity",
   "bgMode", "bgEnabled", "bgBeat", "readerShowBg", "settingsCollapsed",
   "seasonal", "skyLight", "liveWeather", "glorpVisits",
-  "musicPlace", "musicFloatPos", "deskDraft",
+  "musicPlace", "musicFloatPos", "recordFace", "deskDraft",
 ] as const
 
 /** The background actually drawn: the page's own board, else the reader's choice. */
@@ -476,6 +487,8 @@ export const useStore = create<GardenStore>()(
           if (music === "player") return { music, dock: "music" }
           return { music, dock: s.dock === "music" ? null : s.dock }
         }),
+      recordFace: "score",
+      setRecordFace: (recordFace) => set({ recordFace }),
       musicPlace: "dock",
       setMusicPlace: (musicPlace) =>
         set((s) => {
@@ -579,6 +592,7 @@ export const useStore = create<GardenStore>()(
         if (saved.bgEnabled === undefined && saved.bgStyle !== undefined) merged.bgEnabled = saved.bgStyle !== "off"
         delete (merged as { bgStyle?: unknown }).bgStyle
         if (merged.musicPlace !== "dock" && merged.musicPlace !== "float") merged.musicPlace = "dock"
+        if (!isRecordFace(merged.recordFace)) merged.recordFace = "score"
         return merged
       },
       onRehydrateStorage: () => (state) => {

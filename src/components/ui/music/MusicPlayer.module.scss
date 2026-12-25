@@ -240,6 +240,15 @@
   text-align: left;
 }
 
+.sleeveCover {
+  float: right;
+  width: 38%;
+  aspect-ratio: 1;
+  object-fit: cover;
+  margin: 0 0 0.6rem 0.8rem;
+  border-radius: 2px;
+}
+
 .sleeveCat {
   font-size: 0.6rem;
   letter-spacing: 0.12em;
@@ -322,9 +331,9 @@
   z-index: 0;
 }
 
-// --- Vinyl record ---
-// The disc is a black record with concentric grooves; the cover art is the
-// centre label. It spins while playing and coasts to a stop when paused.
+// --- The record (record.ts): a score, a black pressing or a disc ---
+// What turns is `.disc`; the light on it (`.light`) doesn't, which is most of
+// what makes it look like a record.
 .vinyl {
   position: relative;
   z-index: 1;
@@ -336,44 +345,19 @@
   position: absolute;
   inset: 0;
   border-radius: 50%;
-  text-decoration: none;   // when rendered as a SoundCloud <a>
-  color: inherit;
-  // vinyl body + grooves: a near-black base with fine concentric rings
-  background:
-    repeating-radial-gradient(
-      circle at center,
-      rgba(255, 255, 255, 0.045) 0,
-      rgba(255, 255, 255, 0.045) 1px,
-      transparent 1px,
-      transparent 3px
-    ),
-    radial-gradient(circle at center, #1c1c1f 0%, #0a0a0c 70%, #050506 100%);
-  box-shadow:
-    0 4px 14px rgba(0, 0, 0, 0.5),
-    inset 0 0 1px rgba(255, 255, 255, 0.15);
+  background: #0f0f11;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5), inset 0 0 1px rgba(255, 255, 255, 0.15);
   display: flex;
   align-items: center;
   justify-content: center;
-  // subtle sheen sweeping across the surface
-  &::before {
-    content: "";
-    position: absolute;
-    inset: 0;
-    border-radius: 50%;
-    background: linear-gradient(
-      120deg,
-      transparent 35%,
-      rgba(255, 255, 255, 0.06) 48%,
-      transparent 60%
-    );
-    pointer-events: none;
-  }
-}
 
-// Once the platter has decoded the track, its grooves are drawn from the
-// music itself (record.ts drawGrooves) and the generic rings step aside.
-.disc[data-grooved] {
-  background: radial-gradient(circle at center, #1c1c1f 0%, #0a0a0c 70%, #050506 100%);
+  .face[data-face="pressing"] & {
+    background: radial-gradient(closest-side, #141416 85%, #080809);
+  }
+  .face[data-face="disc"] & {
+    background: none; // the silver is in `.light`, underneath
+    box-shadow: none;
+  }
 }
 
 .grooves {
@@ -383,29 +367,23 @@
   height: 100%;
   border-radius: 50%;
   pointer-events: none;
+  animation: pressed 0.5s ease;
 }
 
-// The label's paper ring takes its ink from the cover (record.ts labelInk).
+@keyframes pressed {
+  from { opacity: 0; }
+}
+
+// The label: the mark in black on bone. The cover is on the sleeve.
 .label {
   position: relative;
-  width: 54%;
-  height: 54%;
+  aspect-ratio: 1;
   border-radius: 50%;
-  object-fit: cover;
-  display: block;
-  transition: box-shadow 0.4s ease;
-  box-shadow:
-    0 0 0 1px rgba(0, 0, 0, 0.6),
-    0 0 0 4px var(--label-ink, var(--color-bg, #0a0a0a)),
-    0 0 0 5px rgba(255, 255, 255, 0.08);
-}
+  background: #e9e6df;
+  display: grid;
+  place-items: center;
 
-// the disc-as-link gets an accent ring on hover so it's discoverable
-a.disc:hover .label {
-  box-shadow:
-    0 0 0 1px rgba(0, 0, 0, 0.6),
-    0 0 0 4px var(--color-bg, #0a0a0a),
-    0 0 0 6px var(--color-primary);
+  img { width: 57.5%; height: auto; display: block; }
 }
 
 .spindle {
@@ -413,9 +391,79 @@ a.disc:hover .label {
   width: 5px;
   height: 5px;
   border-radius: 50%;
-  background: var(--color-bg, #0a0a0a);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.2);
+  background: #0b0b0c;
   z-index: 2;
+}
+
+// The disc's face: the ringed mark printed over the silver, then the clear hub.
+.print {
+  position: absolute;
+  width: 100.9%;
+  max-width: none;
+  height: auto;
+}
+
+.hub {
+  position: absolute;
+  width: 40%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, #0b0b0c 37%, #c9cbd0 38.5%);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.6);
+}
+
+.light {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 82%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  z-index: 1;
+  pointer-events: none;
+  opacity: 0.09;
+  background: conic-gradient(from 70deg,
+    transparent, rgba(255, 255, 255, 0.25) 7%, #fff 12%, rgba(255, 255, 255, 0.3) 16.5%, transparent 24%,
+    transparent 50%, rgba(255, 255, 255, 0.25) 57%, #fff 62%, rgba(255, 255, 255, 0.3) 66.5%, transparent 74%);
+  mask: radial-gradient(closest-side, transparent 38%, #000 38.5% 96%, transparent 96.5%);
+
+  .face[data-face="pressing"] & {
+    opacity: 0.42;
+    mask: radial-gradient(closest-side, transparent 42%, #000 42.5% 96%, transparent 96.5%);
+  }
+
+  .face[data-face="disc"] & {
+    z-index: 0;
+    opacity: 1;
+    mask: none;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5);
+    background:
+      conic-gradient(from 119deg,
+        transparent, rgba(255, 255, 255, 0.14) 7%, rgba(255, 255, 255, 0.55) 12%, rgba(255, 255, 255, 0.16) 16.5%, transparent 24%,
+        transparent 50%, rgba(255, 255, 255, 0.14) 57%, rgba(255, 255, 255, 0.55) 62%, rgba(255, 255, 255, 0.16) 66.5%, transparent 74%),
+      conic-gradient(from 61deg,
+        #fff 6%, #a4b7ff 10%, #9ff6e3 13%, #faf7af 16%, #ffa9a0 19%, #e1c4ff 23%, #fff 28%,
+        #fff 56%, #d6acff 60%, #ffa9a0 63%, #faf7af 66%, #9ff6e3 69%, #becaff 73%, #fff 78%),
+      linear-gradient(135deg, #d7d8db, #a9abb0 50%, #e4e5e8);
+    background-blend-mode: normal, multiply, normal;
+  }
+}
+
+// A CD is read from below, from the middle outwards: a point of red, not an arm.
+.laser {
+  position: absolute;
+  left: 50%;
+  width: 6px;
+  height: 6px;
+  margin: -3px;
+  border-radius: 50%;
+  background: #d00a04;
+  z-index: 2;
+  pointer-events: none;
+  opacity: 0.35;
+  transition: opacity 0.3s ease;
+
+  &[data-on] { opacity: 1; }
 }
 
 .vinyl {

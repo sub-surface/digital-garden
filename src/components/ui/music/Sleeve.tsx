@@ -62,6 +62,7 @@ export function Sleeve({ track, index, count }: { track: Track; index: number; c
 
   return (
     <div className={styles.sleeve}>
+      {track.cover && <img className={styles.sleeveCover} src={track.cover} alt="" />}
       <div className={styles.sleeveCat}>
         No. {String(index + 1).padStart(2, "0")} of {count}
         {track.year ? ` · ${track.year}` : ""}

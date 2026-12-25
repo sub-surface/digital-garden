@@ -1,5 +1,5 @@
 import { useEffect } from "react"
-import { useStore } from "@/store"
+import { RECORD_FACES, useStore } from "@/store"
 import { MusicPlayer } from "@/components/ui/music/MusicPlayer"
 import { useMusic } from "@/components/ui/music/MusicContext"
 import styles from "./MusicShell.module.scss"
@@ -14,6 +14,7 @@ import styles from "./MusicShell.module.scss"
  */
 export function MusicShell() {
   const { currentTrack } = useMusic()
+  const face = useStore((s) => s.recordFace)
 
   useEffect(() => {
     useStore.getState().setMusic("player")
@@ -29,6 +30,13 @@ export function MusicShell() {
         <MusicPlayer standalone />
       </main>
       <footer className={styles.footer}>
+        <span role="radiogroup" aria-label="Record face">
+          {RECORD_FACES.map((f) => (
+            <button key={f.value} role="radio" aria-checked={face === f.value} title={f.about} onClick={() => useStore.getState().setRecordFace(f.value)}>
+              {f.label.toLowerCase()}
+            </button>
+          ))}
+        </span>
         <a href="https://subsurfaces.net" target="_blank" rel="noopener">subsurfaces.net</a>
       </footer>
     </div>

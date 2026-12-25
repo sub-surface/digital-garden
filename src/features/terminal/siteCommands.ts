@@ -8,7 +8,7 @@
  * and never sees these (`only`).
  */
 
-import { BG_MODES, BG_META, ROYGBIV_ACCENTS, effectiveBgMode, isAmbientMode, useStore } from "@/store"
+import { BG_MODES, BG_META, RECORD_FACES, ROYGBIV_ACCENTS, effectiveBgMode, isAmbientMode, isRecordFace, useStore } from "@/store"
 import { HOTKEY_GROUPS, hotkeysForShell, type Shell } from "@/config/hotkeys"
 import { currentShell } from "@/hooks/useShell"
 import type { TerminalCommand, TerminalContext } from "./types"
@@ -181,6 +181,21 @@ export const SITE_COMMANDS: TerminalCommand[] = [
       const at = formatMoment(ctx.music.position())
       const label = track.title.replace(/[[\]]/g, "\\$&") // "Sweden [C418 Ahh Mix]" would end the link text early
       return copy(ctx, `[${label}, ${at}](<music:${track.title}@${at}>)`, "link")
+    },
+  },
+  {
+    name: "record",
+    group: "music",
+    only: ["dock"],
+    help: { usage: "record [score|pressing|disc]", description: "How the record looks" },
+    complete: (_ctx, value) => prefix(RECORD_FACES.map((f) => f.value), value),
+    run: (ctx, args) => {
+      const store = useStore.getState()
+      const want = args[0]?.toLowerCase()
+      if (want && !isRecordFace(want)) return ctx.print(`record: ${RECORD_FACES.map((f) => f.value).join(", ")}`, "error")
+      if (isRecordFace(want)) store.setRecordFace(want)
+      const face = RECORD_FACES.find((f) => f.value === (want ?? store.recordFace))!
+      ctx.print(`${face.label}. ${face.about}`, want ? "success" : "muted")
     },
   },
   {

@@ -1,3 +1,5 @@
+import { readGrooves, type Grooves } from "./grooves"
+
 // The platter: the turntable's physics.
 //
 // An <audio> element can't play backwards, slow to a stop or scratch, so for
@@ -38,9 +40,9 @@ let engaged = false
 /** Normal speed of the platter (pitch fader × 33/45), as a playback rate. */
 let platterRate = 1
 
-/** Per-track loudness envelopes (the grooves), kept after the audio is handed off. */
-const envelopes = new Map<string, Float32Array>()
-const envelopeListeners = new Set<(key: string) => void>()
+/** What each decoded track looks like on a record, kept after the audio is handed off. */
+const grooves = new Map<string, Grooves>()
+const grooveListeners = new Set<(key: string) => void>()
 
 /** One cache key per track, however the URL was spelled (relative vs currentSrc). */
 export function trackKey(url: string): string {
@@ -83,22 +85,6 @@ async function ensureDeck(output: AudioNode): Promise<Deck | null> {
   return d
 }
 
-/** RMS loudness in `bins` slices, normalised so the loudest slice is 1. */
-function envelopeOf(channel: Float32Array, bins: number): Float32Array {
-  const out = new Float32Array(bins)
-  const per = Math.floor(channel.length / bins)
-  const stride = Math.max(1, Math.floor(per / 512))   // ~512 reads per slice is plenty
-  let peak = 1e-6
-  for (let b = 0; b < bins; b++) {
-    let sum = 0, n = 0
-    for (let i = b * per; i < (b + 1) * per; i += stride) { sum += channel[i] * channel[i]; n++ }
-    out[b] = Math.sqrt(sum / Math.max(1, n))
-    if (out[b] > peak) peak = out[b]
-  }
-  for (let b = 0; b < bins; b++) out[b] = Math.pow(out[b] / peak, 0.7)
-  return out
-}
-
 /** Decode `url` and move it into the worklet, unless it's already there. */
 function loadTrack(d: Deck, url: string): Promise<boolean> {
   const key = trackKey(url)
@@ -109,9 +95,11 @@ function loadTrack(d: Deck, url: string): Promise<boolean> {
       const res = await fetch(key, { mode: "cors" })
       if (!res.ok) throw new Error(`audio ${res.status}`)
       const buf = await d.ctx.decodeAudioData(await res.arrayBuffer())
-      if (!envelopes.has(key)) {
-        envelopes.set(key, envelopeOf(buf.getChannelData(0), 240))
-        envelopeListeners.forEach((fn) => fn(key))
+      if (!grooves.has(key)) {
+        void readGrooves(buf.getChannelData(0), buf.sampleRate).then((g) => {
+          grooves.set(key, g)
+          grooveListeners.forEach((fn) => fn(key))
+        })
       }
       // Copy each channel out and transfer the copies: the worklet then owns
       // the only copy, and the AudioBuffer can be collected.
@@ -185,13 +173,13 @@ export function setPlatterRate(rate: number): void {
   platterRate = rate
 }
 
-/** The groove envelope for a track, once it has been decoded. */
-export function groovesFor(url: string): Float32Array | undefined {
-  return envelopes.get(trackKey(url))
+/** The grooves of a track, once it has been decoded. */
+export function groovesFor(url: string): Grooves | undefined {
+  return grooves.get(trackKey(url))
 }
 export function onGrooves(fn: (key: string) => void): () => void {
-  envelopeListeners.add(fn)
-  return () => { envelopeListeners.delete(fn) }
+  grooveListeners.add(fn)
+  return () => { grooveListeners.delete(fn) }
 }
 
 /** Counts cancelPlatter() calls, for an engagement that hasn't got its place yet. */

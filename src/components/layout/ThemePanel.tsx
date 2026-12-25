@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react"
-import { useStore, BG_MODES, BG_META, ROYGBIV_ACCENTS, READER_MEASURE_STEPS, READER_SCALE_STEPS, effectiveBgMode } from "@/store"
+import { useStore, RECORD_FACES, BG_MODES, BG_META, ROYGBIV_ACCENTS, READER_MEASURE_STEPS, READER_SCALE_STEPS, effectiveBgMode } from "@/store"
 import { SITE_DEFAULTS } from "@/config/site-defaults"
 import { useFocusTrap } from "@/hooks/useFocusTrap"
+import { useShell } from "@/hooks/useShell"
 import { BG_CONTROLS } from "./bgControls"
 import { FLURRY, guessPlace, lightPhase, moonPhase, nextTurn, seasonOf, weatherWords } from "@/features/ambience/sky"
 import styles from "./ThemePanel.module.scss"
@@ -14,7 +15,7 @@ import styles from "./ThemePanel.module.scss"
  * its own System / Reader / Dev tabs became three sections on one sheet, so
  * nothing is more than a scroll away. The per-mode sliders (once "Dev") sit
  * behind a disclosure under Background. Everything here is also a prompt
- * command: `theme`, `accent`, `reader`, `bg`.
+ * command: `theme`, `accent`, `reader`, `bg`, `record`.
  *
  * Desktop: a sheet under the bar. Phone: a bottom sheet (it used to be
  * display:none on phones, which left the Theme and Reader buttons dead).
@@ -58,6 +59,7 @@ export function ThemePanel() {
         <ReadingSection />
         <BackgroundSection />
         <SkySection />
+        <RecordSection />
       </div>
       <Footer />
     </aside>
@@ -345,6 +347,22 @@ function SkySection() {
   )
 }
 
+/** The record in the music player; only the garden has one. */
+function RecordSection() {
+  const face = useStore((s) => s.recordFace)
+  const setFace = useStore((s) => s.setRecordFace)
+  if (useShell() !== "main") return null
+  return (
+    <Section id="record" title="Record">
+      <div className={styles.row}>
+        <span className={styles.rowLabel}>Face</span>
+        <Segmented value={face} options={[...RECORD_FACES]} onChange={setFace} label="Record face" />
+      </div>
+      <p className={styles.note}>{RECORD_FACES.find((f) => f.value === face)?.about}</p>
+    </Section>
+  )
+}
+
 function Tuning({ mode }: { mode: string }) {
   const config = useStore((s) => s.config)
   const updateConfig = useStore((s) => s.updateConfig)
@@ -424,6 +442,7 @@ function Footer() {
     s.setBgMode("murmuration")
     s.setBgEnabled(true)
     s.setBgOpacity(1)
+    s.setRecordFace("score")
     s.updateConfig((c) => {
       c.backgrounds = structuredClone(SITE_DEFAULTS.backgrounds) as typeof c.backgrounds
     })
@@ -433,7 +452,7 @@ function Footer() {
   return (
     <footer className={styles.footer}>
       <span className={styles.footerHint}>
-        Also in the prompt: <code>theme</code> <code>accent</code> <code>reader</code> <code>bg</code>
+        Also in the prompt: <code>theme</code> <code>accent</code> <code>reader</code> <code>bg</code> <code>record</code>
       </span>
       {confirm ? (
         <span className={styles.confirm}>

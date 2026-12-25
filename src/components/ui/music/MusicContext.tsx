@@ -14,6 +14,7 @@ import { migrateQueue } from "./musicQueue"
 import { crackleLoop, reverbImpulse } from "./vinylSounds"
 import { cancelPlatter, setPlatterRate, spinDown, spinUp } from "@/lib/scratchEngine"
 import { registerMusicSource } from "@/lib/musicSignal"
+import { isRecordFace, useStore } from "@/store"
 
 /** Records turn at 33⅓ or 45 rpm; the player only cares about the ratio. */
 export type Rpm = 33 | 45
@@ -710,8 +711,10 @@ export const MusicProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             resumeTimeRef.current = Math.max(0, Number(params.get("t")) || 0)
             handoffPlay = params.get("play") === "1"
           }
+          const face = params.get("face")
+          if (isRecordFace(face)) useStore.getState().setRecordFace(face)
           if (params.has("track")) {
-            for (const key of ["track", "t", "play"]) params.delete(key)
+            for (const key of ["track", "t", "play", "face"]) params.delete(key)
             const rest = params.toString()
             window.history.replaceState(window.history.state, "", window.location.pathname + (rest ? `?${rest}` : ""))
           }

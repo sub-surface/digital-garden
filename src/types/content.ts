@@ -60,6 +60,8 @@ export interface Track {
   year?: number
   /** Length in seconds */
   duration?: number
+  /** Beats per minute; null = measured, and it has no steady tempo (scripts/music-tempo.ts). */
+  bpm?: number | null
 }
 
 export interface PanelCard {
