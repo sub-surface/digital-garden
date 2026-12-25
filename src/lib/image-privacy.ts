@@ -18,9 +18,8 @@ export function stripImageMetadata(bytes: Uint8Array, mime: string): Uint8Array 
       case "image/jpeg": return jpeg(bytes)
       case "image/png": return png(bytes)
       case "image/webp": return webp(bytes)
-      // GIFs have no place for a location. AVIF does, in a structure that can't
-      // be cut without rewriting its offsets: accept only one that carries none.
-      case "image/gif": return bytes
+      case "image/gif": return gif(bytes)
+      // Can't be cut without rewriting its offsets: accept only one that carries none.
       case "image/avif": return has(bytes, "Exif") || has(bytes, "rdf+xml") ? null : bytes
       default: return null
     }
@@ -132,6 +131,33 @@ function png(b: Uint8Array): Uint8Array | null {
     if (type === "IEND") return join(parts)
     i = end
   }
+}
+
+function gif(b: Uint8Array): Uint8Array | null {
+  /** Past the colour table a flags byte describes. */
+  const table = (flags: number) => (flags & 0x80 ? 3 << ((flags & 7) + 1) : 0)
+  /** Past a run of length-prefixed blocks, or -1 if it runs off the end. */
+  const blocks = (at: number) => {
+    while (b[at]) at += b[at] + 1
+    return at < b.length ? at + 1 : -1
+  }
+  let i = 13 + table(b[10])
+  if (i > b.length) return null
+  const parts = [b.subarray(0, i)]
+  while (b[i] !== 0x3b) {
+    let end = -1, keep = true
+    if (b[i] === 0x2c) end = blocks(i + 10 + table(b[i + 9]) + 1)
+    else if (b[i] === 0x21) {
+      end = blocks(i + 2)
+      // Timing and looping stay. Comments, XMP and anything else an editor added go.
+      keep = b[i + 1] === 0xf9 || b[i + 1] === 0xff && (startsWith(b, i + 3, "NETSCAPE2.0") || startsWith(b, i + 3, "ANIMEXTS1.0"))
+    }
+    if (end < 0) return null
+    if (keep) parts.push(b.subarray(i, end))
+    i = end
+  }
+  parts.push(b.subarray(i, i + 1)) // the end; whatever follows it is dropped
+  return join(parts)
 }
 
 function webp(b: Uint8Array): Uint8Array | null {

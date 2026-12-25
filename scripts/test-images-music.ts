@@ -46,6 +46,19 @@ async function privacy() {
     else assert.equal(meta.exif, undefined, `${mime}: no EXIF`)
     assert.equal(stripImageMetadata(file.subarray(0, 90), mime), null, `${mime}: a file that can't be read is refused`)
   }
+  // An animated GIF with a comment, an XMP block and something tacked on the end.
+  const frames = await sharp(await sharp({ create: { width: 20, height: 40, channels: 3, background: "#345", noise: { type: "gaussian", mean: 128, sigma: 40 } } }).png().toBuffer()).gif().toBuffer()
+  const film = await sharp([frames, frames], { join: { animated: true } }).resize(20, 20, { fit: "fill" }).gif({ loop: 3, delay: [100, 200] }).toBuffer()
+  const block = (label: number, ...chunks: string[]) => Buffer.concat([Buffer.from([0x21, label]), ...chunks.map((c) => Buffer.concat([Buffer.from([c.length]), Buffer.from(c)])), Buffer.from([0])])
+  const start = 13 + (film[10] & 0x80 ? 3 << ((film[10] & 7) + 1) : 0)
+  const noted = Buffer.concat([film.subarray(0, start), block(0xfe, "Phone GPS"), block(0xff, "XMP DataXMP", "<rdf:RDF GPS"), film.subarray(start), Buffer.from("GPS")])
+  const plain = Buffer.from(stripImageMetadata(noted, "image/gif")!)
+  for (const m of marks) assert.ok(!plain.includes(m), `image/gif: no “${m}” left`)
+  const [was, is] = await Promise.all([film, plain].map((f) => sharp(f, { animated: true }).metadata()))
+  assert.deepEqual([is.pages, is.loop, is.delay], [was.pages, was.loop, was.delay], "still moves as it did")
+  assert.ok((await sharp(plain, { animated: true }).raw().toBuffer()).equals(await sharp(film, { animated: true }).raw().toBuffer()), "image/gif: same pixels")
+  assert.equal(stripImageMetadata(film.subarray(0, film.length - 30), "image/gif"), null, "image/gif: cut short, refused")
+
   assert.equal(stripImageMetadata(await located().avif().toBuffer(), "image/avif"), null, "an AVIF with a location is refused")
   assert.ok(stripImageMetadata(await sharp(base).avif().toBuffer(), "image/avif"), "a plain one is fine")
 }
