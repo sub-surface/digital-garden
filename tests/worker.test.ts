@@ -11,7 +11,7 @@ beforeEach(() => {
 })
 afterEach(() => vi.unstubAllGlobals())
 
-const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3])
+const PNG = new Uint8Array(Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNoAAAAggCBd81ytgAAAABJRU5ErkJggg==", "base64"))
 const DAY = "2026-12-20"
 const note = (body: string, open = true) => `---\ntitle: "20 December: a day"\ndate: ${DAY}\ndescription: ""\ntags:\n  - daily\npublic: ${open}\n---\n\n${body}\n`
 
@@ -147,6 +147,15 @@ describe("the desk", () => {
     const over = await put(token, { source: note("mine"), baseSha: null, seen: stale.data.draft.updated_at, replace: true })
     expect(over.status).toBe(200)
     expect(site.rows("SELECT source FROM daily_revisions").some((r) => r.source.includes("a jot"))).toBe(true)
+  })
+
+  it("takes the location out of a photograph before keeping it", async () => {
+    const { token } = site.user("admin", "owner")
+    const located = Buffer.concat([PNG.subarray(0, 33), Buffer.from("0000000465584966", "hex"), Buffer.from("51.5"), Buffer.alloc(4), PNG.subarray(33)])
+    const send = (body: Uint8Array) => site.call("POST", `/api/write/media?iso=${DAY}&name=walk.png`, { as: token, body, type: "image/png" })
+    expect((await send(located)).status).toBe(200)
+    expect(Buffer.from(site.media.get(`desk/${DAY}/daily-${DAY}-walk.png`)!)).toEqual(Buffer.from(PNG))
+    expect((await send(located.subarray(0, 40))).status).toBe(415)
   })
 
   it("keeps every image of several dropped at once, under names of their own", async () => {

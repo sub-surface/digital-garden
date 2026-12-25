@@ -2,6 +2,7 @@ import { RouteCtx } from "./types"
 import { jsonResponse, profilesNamed, supabaseRest, upstreamError, invalidateAuthCache, siteDb } from "./lib"
 import { getContentIndex, chatterImageForUsername } from "./meta"
 import { propagateIdentityChange } from "./chat"
+import { stripImageMetadata } from "../lib/image-privacy"
 
 export async function handleAuthMe({ env, auth }: RouteCtx): Promise<Response> {
   // Chatter image fallback + wiki claim are independent — resolve concurrently.
@@ -109,6 +110,9 @@ export async function handleAvatarUpload({ request, env, auth, waitUntil }: Rout
     (mimeType === "image/gif" && head[0] === 0x47 && head[1] === 0x49 && head[2] === 0x46) ||
     (mimeType === "image/webp" && head[0] === 0x52 && head[1] === 0x49 && head[8] === 0x57 && head[9] === 0x45)
   if (!magicOk) return jsonResponse({ error: "File content does not match its image type" }, 400)
+  // Served to anyone: a phone photo mustn't carry where it was taken.
+  const clean = stripImageMetadata(new Uint8Array(body), mimeType)
+  if (!clean) return jsonResponse({ error: "That image couldn't be read. Try saving it again as a JPEG or PNG." }, 400)
 
   const ext = mimeType === "image/jpeg" ? "jpg" : mimeType === "image/png" ? "png" : mimeType === "image/webp" ? "webp" : "gif"
   const path = `${auth!.id}.${ext}`
@@ -117,7 +121,7 @@ export async function handleAvatarUpload({ request, env, auth, waitUntil }: Rout
   // drop any earlier one in another format.
   const media = env.MEDIA
   if (!media) return jsonResponse({ error: "Avatar storage is not configured" }, 503)
-  await media.put(`avatars/${path}`, body, { httpMetadata: { contentType: mimeType } })
+  await media.put(`avatars/${path}`, clean, { httpMetadata: { contentType: mimeType } })
   await Promise.all(AVATAR_EXTS.filter((e) => e !== ext).map((e) => media.delete(`avatars/${auth!.id}.${e}`)))
 
   // Versioned, so the long cache on the image never shows a stale face.

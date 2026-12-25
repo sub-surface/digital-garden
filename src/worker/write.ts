@@ -32,6 +32,7 @@ import type { RouteCtx } from "./types"
 import { CONTENT_REPO, base64Utf8, bytesBase64, ghApi, jsonResponse, readJson, upstreamError } from "./lib"
 import { appendJot, dailyRepoPath, dailySlugFor, fullTitle, isIsoDate, parseDaily, scaffoldDaily, serializeDaily } from "../lib/daily-source"
 import { ogCardBase } from "../lib/slug"
+import { stripImageMetadata } from "../lib/image-privacy"
 
 const MAX_SOURCE = 200_000
 const MAX_IMAGE = 15 * 1024 * 1024
@@ -295,6 +296,9 @@ export const handleWriteMedia = guarded(async (ctx) => {
   if (bytes.length > MAX_IMAGE) return jsonResponse({ error: "Image over 15 MB" }, 413)
   // The file is published under this extension, so the bytes must match it.
   if (!type.sniff(bytes)) return jsonResponse({ error: "That file isn't the image it claims to be" }, 415)
+  // It will be committed to a public repository: where and when it was taken stays out.
+  const clean = stripImageMetadata(bytes, mime)
+  if (!clean) return jsonResponse({ error: "Couldn't take the location and camera details out of that image. Save it as a JPEG or PNG and try again." }, 415)
 
   const store = bucket(ctx)
   const stem = (ctx.url.searchParams.get("name") ?? "image").replace(/\.[a-z0-9]+$/i, "")
@@ -311,7 +315,7 @@ export const handleWriteMedia = guarded(async (ctx) => {
   }
 
   try {
-    await store.put(mediaKey(iso, name), bytes, { httpMetadata: { contentType: mime } })
+    await store.put(mediaKey(iso, name), clean, { httpMetadata: { contentType: mime } })
   } catch (e) {
     await releaseMedia(ctx, iso, name).catch((err) => console.error("[write] could not release a media name:", err))
     throw e
