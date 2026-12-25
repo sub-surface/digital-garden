@@ -28,6 +28,7 @@
     width: auto;
     max-height: calc(100dvh - var(--phone-bar-h, 0px) - 2rem);
     overflow-y: auto;
+    overflow-x: hidden; // the corners of the turning disc
   }
 
   // Desktop: in the dock's turntable tab. The dock is the frame, so the
@@ -79,6 +80,7 @@
     width: 240px;
     max-height: calc(100dvh - 16px);
     overflow-y: auto;
+    overflow-x: hidden; // the corners of the turning disc
     scrollbar-gutter: stable;
   }
 
